@@ -1,27 +1,39 @@
-import { SlidersHorizontal } from "lucide-react";
-import { AskButton } from "@/components/Assistant";
-import { BudgetEditor, type BudgetCat } from "@/components/BudgetEditor";
-import { EmptyBank } from "@/components/EmptyBank";
-import { budgetContext, median, monthList, suggest, type MonthSpend } from "@/lib/budget";
-import { categories, getUser, isSpend, moneyByMonth, sumOf, today, transactionsSince, typicalMonthly } from "@/lib/data";
-import { monthStart, ymd } from "@/lib/format";
+import { SlidersHorizontal } from 'lucide-react';
+import { AskButton } from '@/components/Assistant';
+import { BudgetEditor, type BudgetCat } from '@/components/BudgetEditor';
+import { EmptyBank } from '@/components/EmptyBank';
+import { Envelopes, type EnvDefault, type EnvView } from '@/components/Envelopes';
+import { budgetContext, median, monthList, suggest, type MonthSpend } from '@/lib/budget';
+import { categories, getUser, isSpend, moneyByMonth, sumOf, today, transactionsSince, typicalMonthly } from '@/lib/data';
+import { monthStart, ymd } from '@/lib/format';
+import { DEFAULT_ENVELOPES } from '@/lib/envelope-defaults';
+import { envelopeMonth, type Envelope, type SpendByMonth } from '@/lib/envelopes';
 
 // Budgets: tracked against this month with a pace marker. Suggestions come from the full months of data (up to 3, the
 // ones the typical month uses), the middle value per category, never below this month's spending so far. Income is the typical month every page shows (typicalMonthly).
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const nextDay = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + 864e5).toISOString().slice(0, 10);
 
 export default async function Budgets({ searchParams }: { searchParams: Promise<{ from?: string; to?: string }> }) {
   const sp = await searchParams;
-  const from = DAY.test(sp.from ?? "") ? sp.from! : "", to = DAY.test(sp.to ?? "") ? sp.to! : "";
+  const from = DAY.test(sp.from ?? '') ? sp.from! : '', to = DAY.test(sp.to ?? '') ? sp.to! : '';
   const { supabase, user } = await getUser();
   const now = await today();
   const thisMonth = ymd(monthStart(now)).slice(0, 7);
   const lastMonth = ymd(monthStart(now, -1)).slice(0, 7);
+  const baseStart = ymd(monthStart(now, -Math.max(3, now.getUTCMonth())));
+  // Envelopes carry money from their first month, so spend is read back to the oldest envelope when that is earlier.
+  const [envRes, linkRes] = await Promise.all([
+    supabase.from('envelopes').select('id, name, amount, rollover, start_month').order('created_at'),
+    supabase.from('envelope_categories').select('envelope_id, category_id'),
+  ]);
+  const envRows = (envRes.error ? [] : (envRes.data ?? [])) as { id: string; name: string; amount: number | string; rollover: string; start_month: string }[];
+  const links = (linkRes.error ? [] : (linkRes.data ?? [])) as { envelope_id: string; category_id: string }[];
+  const oldest = envRows.map((e) => String(e.start_month)).sort()[0];
   const [txns, cats, saved, typical] = await Promise.all([
-    moneyByMonth(supabase, ymd(monthStart(now, -Math.max(3, now.getUTCMonth())))), // own rows, totalled in SQL: 3 months, or back to January
+    moneyByMonth(supabase, oldest && oldest < baseStart ? oldest : baseStart), // own rows, totalled in SQL: 3 months, or back to January, or further for an older envelope
     categories(),
-    supabase.from("budgets").select("category_id, amount"),
+    supabase.from('budgets').select('category_id, amount'),
     typicalMonthly(supabase, user!.id, ymd(now)),
   ]);
 
@@ -32,50 +44,81 @@ export default async function Budgets({ searchParams }: { searchParams: Promise<
     sumOf((month ? txns : past).filter((r) => r.category_id === catId && (!month || r.month.startsWith(month))), (r) => r.spend);
   const income = typical?.income ?? 0;
   const clean = typical?.list ?? [];
-  const basis = clean.length ? `Built from ${monthList(clean)}, your full months of data: what you usually spend in each category, rounded up.` : "Built from the spending broke has so far, rounded up. It gets sharper after your first full month.";
+  const basis = clean.length ? `Built from ${monthList(clean)}, your full months of data: what you usually spend in each category, rounded up.` : 'Built from the spending broke has so far, rounded up. It gets sharper after your first full month.';
 
   const rows: BudgetCat[] = cats
-    .filter((c) => c.kind === "spend")
+    .filter((c) => c.kind === 'spend')
     .map((c) => {
       // The full months broke has (the ones the typical month uses), middle value per category. Without one full month yet,
       // the average of what there is.
       const avg = clean.length ? median(clean.map((m) => sum(c.id, m))) : sum(c.id) / monthsOfData;
       const spent = sum(c.id, thisMonth);
-      return { id: c.id, label: c.label, icon: c.icon, color: c.color, spent, last: sum(c.id, lastMonth), avg, suggested: suggest(avg, spent), main: c.key !== "BANK_FEES" && Math.max(avg, spent) >= 10 };
+      return { id: c.id, label: c.label, icon: c.icon, color: c.color, spent, last: sum(c.id, lastMonth), avg, suggested: suggest(avg, spent), main: c.key !== 'BANK_FEES' && Math.max(avg, spent) >= 10 };
     });
   // Each month of this year, spend by category, for the year view.
   const year = String(now.getUTCFullYear());
   const yearMonths: MonthSpend[] = Array.from({ length: now.getUTCMonth() + 1 }, (_, i) => {
-    const month = `${year}-${String(i + 1).padStart(2, "0")}`;
+    const month = `${year}-${String(i + 1).padStart(2, '0')}`;
     const cats: Record<string, number> = {};
     for (const r of txns) if (r.month.startsWith(month) && r.spend > 0) cats[r.category_id] = (cats[r.category_id] ?? 0) + r.spend;
     return { month, cats };
   });
   // Custom dates: spend per category in the range, added up from the transactions. An open start begins at the first one.
   const end = to || ymd(now);
-  const rangeTxns = from || to ? (await transactionsSince(from || "2000-01-01", nextDay(end))).filter(isSpend) : [];
+  const rangeTxns = from || to ? (await transactionsSince(from || '2000-01-01', nextDay(end))).filter(isSpend) : [];
   const range = from || to ? {
     from, to, start: from || rangeTxns.map((t) => t.date).sort()[0] || end, end,
     spent: rangeTxns.reduce<Record<string, number>>((m, t) => (t.category_id ? { ...m, [t.category_id]: (m[t.category_id] ?? 0) + t.amount } : m), {}),
   } : null;
   const budgets = Object.fromEntries((saved.data ?? []).map((b) => [b.category_id, Number(b.amount)]));
 
+  // Envelopes (optional). Each envelope's categories and its months (carry over or reset), from the same spend rows.
+  const meta = (user?.user_metadata ?? {}) as Record<string, unknown>;
+  const spendByMonth: SpendByMonth = {};
+  for (const r of txns) {
+    const byCat = (spendByMonth[r.month.slice(0, 7)] ??= {});
+    byCat[r.category_id] = (byCat[r.category_id] ?? 0) + r.spend;
+  }
+  const envelopes: Envelope[] = envRows.map((e): Envelope => ({
+    id: e.id, name: e.name, amount: Number(e.amount),
+    rollover: e.rollover === 'carry' ? 'carry' : 'reset',
+    startMonth: String(e.start_month).slice(0, 7),
+    categoryIds: links.filter((l) => l.envelope_id === e.id).map((l) => l.category_id),
+  }));
+  const envelopeViews: EnvView[] = envelopes.map((e) => {
+    const m = envelopeMonth(e, spendByMonth, thisMonth);
+    return { id: e.id, name: e.name, amount: e.amount, rollover: e.rollover, categoryIds: e.categoryIds, carried: m.carried, spent: m.spent, left: m.left };
+  });
+  // Starter envelopes, sized from each category's typical monthly spend (rows.avg), rounded up. Only used the first time.
+  const idByKey = new Map(cats.map((c): [string, string] => [c.key, c.id]));
+  const avgById = new Map(rows.map((r): [string, number] => [r.id, r.avg]));
+  const defaults: EnvDefault[] = DEFAULT_ENVELOPES
+    .map((d) => {
+      const categoryIds = d.keys.map((k) => idByKey.get(k)).filter((id): id is string => !!id && avgById.has(id));
+      return { name: d.name, amount: Math.ceil(categoryIds.reduce((s, id) => s + (avgById.get(id) ?? 0), 0)), categoryIds };
+    })
+    .filter((d) => d.categoryIds.length > 0);
+  const envCats = cats.filter((c) => c.kind === 'spend').map((c) => ({ id: c.id, label: c.label, icon: c.icon, color: c.color }));
+
   if (!txns.length && !Object.keys(budgets).length)
-    return <EmptyBank title="A budget built from your real spending" body="Link a bank and broke suggests a monthly amount for each category from your last 3 months." />;
+    return <EmptyBank title='A budget built from your real spending' body='Link a bank and broke suggests a monthly amount for each category from your last 3 months.' />;
 
   return (
-    // The key takes in saved changes from elsewhere (the AI's Apply) on refresh.
-    <BudgetEditor key={JSON.stringify(budgets) + (range ? `${from}|${to}` : "")} basis={basis} cats={rows} initial={budgets} year={yearMonths} range={range} today={ymd(now)} income={Math.round(income)} now={now.toISOString()} tableMissing={!!saved.error} aside={
-      <AskButton
-        q={`Look at my budget, my income and my last 3 months of spending. Which categories should I lower, by how much, and what would that free up each month?${budgetContext(rows.filter((c) => c.id in budgets).map((c) => [c.label, budgets[c.id]]))}`}
-        className="card-link w-full p-5 text-left flex items-center gap-4"
-      >
-        <span className="size-10 rounded-2xl border border-line text-muted grid place-items-center shrink-0"><SlidersHorizontal size={18} strokeWidth={1.6} /></span>
-        <span>
-          <span className="block font-medium">Ask AI to tune my budget</span>
-          <span className="block text-sm text-muted">It compares your budget with what you really spend and suggests where to cut.</span>
-        </span>
-      </AskButton>
-    } />
+    <div className='space-y-6'>
+      {/* The key takes in saved changes from elsewhere (the AI's Apply) on refresh. */}
+      <BudgetEditor key={JSON.stringify(budgets) + (range ? `${from}|${to}` : '')} basis={basis} cats={rows} initial={budgets} year={yearMonths} range={range} today={ymd(now)} income={Math.round(income)} now={now.toISOString()} tableMissing={!!saved.error} aside={
+        <AskButton
+          q={`Look at my budget, my income and my last 3 months of spending. Which categories should I lower, by how much, and what would that free up each month?${budgetContext(rows.filter((c) => c.id in budgets).map((c) => [c.label, budgets[c.id]]))}`}
+          className='card-link w-full p-5 text-left flex items-center gap-4'
+        >
+          <span className='size-10 rounded-2xl border border-line text-muted grid place-items-center shrink-0'><SlidersHorizontal size={18} strokeWidth={1.6} /></span>
+          <span>
+            <span className='block font-medium'>Ask AI to tune my budget</span>
+            <span className='block text-sm text-muted'>It compares your budget with what you really spend and suggests where to cut.</span>
+          </span>
+        </AskButton>
+      } />
+      <Envelopes enabled={meta.envelopes_on === true} seeded={meta.envelopes_seeded === true} envelopes={envelopeViews} cats={envCats} defaults={defaults} thisMonth={thisMonth} />
+    </div>
   );
 }
