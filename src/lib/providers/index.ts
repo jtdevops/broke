@@ -14,7 +14,7 @@ export const akahuTokens = (env: Record<string, string | undefined> = process.en
   !isPlaceholder(env.AKAHU_APP_TOKEN) && !isPlaceholder(env.AKAHU_USER_TOKEN) ? { app: env.AKAHU_APP_TOKEN!, user: env.AKAHU_USER_TOKEN! } : null;
 const plaidKeys = () => !isPlaceholder(process.env.PLAID_CLIENT_ID) && !isPlaceholder(process.env.PLAID_SECRET);
 
-export const configured = (p: Provider) => p === "csv" || (p === "plaid" ? plaidKeys() : p === "akahu" ? !!akahuTokens() : isFeed(p) && FEEDS[p].envKeys.every((k) => !isPlaceholder(process.env[k])));
+export const configured = (p: Provider) => p === "csv" || p === "simplefin" || (p === "plaid" ? plaidKeys() : p === "akahu" ? !!akahuTokens() : isFeed(p) && FEEDS[p].envKeys.every((k) => !isPlaceholder(process.env[k])));
 
 /** The Add account options for a country, in its order, only those this server can run. CSV is always there. */
 export const addOptions = (country?: string | null) => countryOf(country).providers.filter(configured);
@@ -34,6 +34,8 @@ export function addChoices(country?: string | null, alsoNz = false) {
     bank: plaid ? ("plaid" as const) : options.includes("akahu") ? ("akahu" as const) : null,
     // Hosted-consent connections this server has keys for. Offered first: they reach more of the country's banks.
     feeds: options.filter((p): p is FeedId => isFeed(p)),
+    // SimpleFIN needs no server keys: the user pastes a Setup Token in the app.
+    simplefin: options.includes("simplefin"),
     investments: plaid && code === "US",
     sandbox: plaid && process.env.PLAID_ENV === "sandbox",
     // No Plaid keys at all: a made-up bank instead (api/demo-bank), so broke can be tried with only a database.

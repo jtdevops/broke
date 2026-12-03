@@ -1,6 +1,6 @@
 import "server-only";
 import OpenAI from "openai";
-import { aiProviders, localBase, probeLocal, type ProviderInfo } from "@/lib/llm/config";
+import { aiProviders, cursorInfo, localBase, probeLocal, type ProviderInfo } from "@/lib/llm/config";
 import { OPENROUTER_FREE } from "@/lib/llm/models";
 import { helperProviders } from "@/lib/llm/helper";
 import { keyOf, openRouterClient, openRouterInfo } from "@/lib/llm/openrouter";
@@ -19,7 +19,7 @@ export const isHosted = () => process.env.BROKE_HOSTED === "1" || !!process.env.
 /** What this user can pick: their OpenRouter connection, plus what this computer has, or when hosted what their helper offers. */
 export async function providersFor(userId: string, fresh = false): Promise<ProviderInfo[]> {
   const [key, here] = await Promise.all([keyOf(userId).catch(() => null), isHosted() ? helperProviders(userId).catch(() => []) : aiProviders(fresh)]);
-  return [openRouterInfo(!!key), ...here];
+  return [openRouterInfo(!!key), cursorInfo(), ...here];
 }
 
 /** The client and model for a provider that speaks the OpenAI API: OpenRouter (their key) or the local model. */

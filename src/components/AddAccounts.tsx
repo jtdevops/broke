@@ -24,6 +24,7 @@ import { ImportStatement } from "@/components/ImportStatement";
 import { Modal } from "@/components/Modal";
 import { useMoney } from "@/components/Money";
 import { FeedConnect } from "@/components/FeedConnect";
+import { SimpleFinConnect } from "@/components/SimpleFinConnect";
 import { linkedText, TestModeNote, useAkahu, useLinkBank } from "@/components/PlaidButtons";
 import { toast } from "@/components/Toast";
 import type { AddChoices } from "@/lib/providers";
@@ -208,6 +209,7 @@ export function AddAccounts({ choices, accounts, locale, currency, country }: { 
     <div className="space-y-4">
       <LinkStatus link={link} />
       {choices.bank === "plaid" && <Search link={link} />}
+      {choices.simplefin && <SimpleFinConnect />}
       {choices.feeds.map((f) => <FeedConnect key={f} id={f} country={country} />)}
       <div className="grid grid-cols-1 @xl:grid-cols-2 gap-4">
         {choices.bank === "plaid" && <PlaidCard link={link} />}

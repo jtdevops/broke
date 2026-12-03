@@ -4,6 +4,8 @@ import { categoryKey, plaid, PLAID_COUNTRIES } from "@/lib/plaid";
 import { akahuTokens } from "@/lib/providers";
 import { akahuAccounts, akahuTransactions, toAccount, toTxn } from "@/lib/providers/akahu";
 import { feedData, isFeed, type FeedAccount, type FeedId, type FeedTxn } from "@/lib/providers/feeds";
+import { accessRef, simplefinData } from "@/lib/providers/simplefin";
+import { skipKnown } from "@/lib/dedupe";
 import { applyRules, RULE_COLS, type Rule } from "@/lib/rules";
 import { pairTransfers } from "@/lib/transfers";
 import { createAdminClient } from "@/utils/supabase/admin";
@@ -15,7 +17,7 @@ export const ITEM_COLS = "id, user_id, access_token, cursor, provider";
 // One connection, whichever service it comes through. Each writes the same accounts and transactions tables.
 // The made-up bank (api/demo-bank) has nothing to fetch.
 export const DEMO_TOKEN = "access-sandbox-demo-";
-export const syncItem = (item: Item) => item.access_token?.startsWith(DEMO_TOKEN) ? Promise.resolve({ added: 0, modified: 0, removed: 0 }) : (item.provider === "akahu" ? syncAkahu(item) : isFeed(item.provider) ? syncFeed(item, item.provider) : syncPlaid(item as PlaidItem));
+export const syncItem = (item: Item) => item.access_token?.startsWith(DEMO_TOKEN) ? Promise.resolve({ added: 0, modified: 0, removed: 0 }) : (item.provider === "akahu" ? syncAkahu(item) : item.provider === "simplefin" ? syncSimpleFin(item) : isFeed(item.provider) ? syncFeed(item, item.provider) : syncPlaid(item as PlaidItem));
 
 // Pulls accounts, transactions (cursor-based), recurring streams and investment holdings for one Plaid item.
 async function syncPlaid(item: PlaidItem) {
@@ -358,6 +360,26 @@ async function syncFeed(item: Item, id: FeedId) {
   return saveFeed(item, accounts, txns);
 }
 
+// SimpleFIN: the Setup Token was claimed for an Access URL (a credential). It is stored in access_token, like the other feeds.
+// Keyed by a hash of the Access URL, so the URL itself never appears in the row key.
+export async function linkSimpleFin(userId: string, access: string) {
+  const db = createAdminClient();
+  const ref = accessRef(access);
+  const { data: item, error } = await db.from("plaid_items")
+    .upsert({ user_id: userId, provider: "simplefin", plaid_item_id: `simplefin:${ref}`, access_token: access, institution_name: "SimpleFIN", institution_logo: null }, { onConflict: "plaid_item_id" })
+    .select(ITEM_COLS).single();
+  if (error) throw error;
+  return syncSimpleFin(item as Item);
+}
+
+// First sync reaches back 90 days: SimpleFIN allows about 24 requests a day and 90 days per request.
+async function syncSimpleFin(item: Item) {
+  if (!item.access_token) throw Object.assign(new Error("This connection has no Access URL. Link SimpleFIN again."), { code: "SIMPLEFIN_ACCESS" });
+  const since = item.cursor ? syncSince(item) : new Date(Date.now() - 90 * 864e5).toISOString();
+  const { accounts, txns } = await simplefinData(item.access_token, since);
+  return saveFeed(item, accounts, txns, true);
+}
+
 const syncSince = (item: Item) => (item.cursor ? new Date(new Date(item.cursor).getTime() - 14 * 864e5) : new Date(Date.now() - 730 * 864e5)).toISOString();
 
 /** One hosted-consent connection for this user. The first sync runs in the same step. */
@@ -370,8 +392,20 @@ export async function linkFeed(userId: string, id: FeedId, ref: string, institut
   return syncFeed(item as Item, id);
 }
 
+// Rows an account already holds in a date range, for the count rule. Paged: PostgREST returns 1000 rows a request.
+async function storedRows(db: ReturnType<typeof createAdminClient>, accountId: string, from: string, to: string) {
+  const out: { date: string; amount: number; plaid_transaction_id: string | null }[] = [];
+  for (let at = 0; ; at += 1000) {
+    const { data, error } = await db.from('transactions').select('date, amount, plaid_transaction_id').eq('account_id', accountId).gte('date', from).lte('date', to).order('id').range(at, at + 999);
+    if (error) throw error;
+    out.push(...(data ?? []));
+    if ((data ?? []).length < 1000) return out;
+  }
+}
+
 // Writes any provider's accounts and rows the same way: new rows get the user's rules, seen rows keep their edits.
-async function saveFeed(item: Item, accounts: FeedAccount[] | ReturnType<typeof toAccount>[], feed: FeedTxn[]) {
+
+async function saveFeed(item: Item, accounts: FeedAccount[] | ReturnType<typeof toAccount>[], feed: FeedTxn[], countMatch = false) {
   const db = createAdminClient();
   const { data: saved, error: acctErr } = await db
     .from("accounts")
@@ -388,8 +422,21 @@ async function saveFeed(item: Item, accounts: FeedAccount[] | ReturnType<typeof 
     const { data } = await db.from("transactions").select("plaid_transaction_id").eq("user_id", item.user_id).in("plaid_transaction_id", c);
     for (const r of data ?? []) known.add(r.plaid_transaction_id);
   }
-  const fresh = txns.filter((t) => !known.has(t.plaid_transaction_id));
   const seen = txns.filter((t) => known.has(t.plaid_transaction_id));
+  let fresh = txns.filter((t) => !known.has(t.plaid_transaction_id));
+  if (countMatch) {
+    // SimpleFIN can give a transaction a new id on each sync, so a row with no id match is also counted: it is new only if
+    // the account holds fewer rows with that date and amount. Stored rows under an id in this batch are left out of the count,
+    // so two real same-day purchases both still land.
+    const next: FeedTxn[] = [];
+    for (const ref of new Set(fresh.map((t) => t.account_ref))) {
+      const incoming = fresh.filter((t) => t.account_ref === ref);
+      const dates = incoming.map((t) => t.date).sort();
+      const held = await storedRows(db, accountId.get(ref)!, dates[0], dates[dates.length - 1]);
+      next.push(...skipKnown(incoming, held.filter((r) => !known.has(r.plaid_transaction_id ?? ""))).fresh);
+    }
+    fresh = next;
+  }
   const { data: rules } = await db.from("rules").select(RULE_COLS).eq("user_id", item.user_id).order("created_at", { ascending: false });
   const { data: other } = await db.from("categories").select("id").is("user_id", null).eq("key", "OTHER").maybeSingle();
   for (const c of chunks(fresh)) {

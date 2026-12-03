@@ -6,12 +6,14 @@ import { useMemo, useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
 import { Modal } from "@/components/Modal";
 import { toast } from "@/components/Toast";
+import { skipKnown } from "@/lib/dedupe";
 import { applyRules, RULE_COLS, type Rule } from "@/lib/rules";
 import { applyMapping, categoryKey, parseStatement, type DateOrder, type Mapping, type Parsed, type Row } from "@/lib/statement";
 import { pdfToTable, type PdfItem } from "@/lib/statement-pdf";
 import { createClient } from "@/utils/supabase/client";
 
 type Acct = { id: string; label: string };
+
 const NEW = "__new";
 const ORDERS: { value: DateOrder; label: string }[] = [
   { value: "dmy", label: "Day first (31/12/2026)" },
@@ -19,8 +21,8 @@ const ORDERS: { value: DateOrder; label: string }[] = [
   { value: "ymd", label: "Year first (2026/12/31)" },
 ];
 
-// "Import a bank statement": CSV, OFX or QIF from any bank. Rows are manual, keyed so a second import of the
-// same file adds nothing (transactions.import_key, migration 0016). Goes into a manual account or a new one.
+// "Import a bank statement": CSV, OFX or QIF from any bank. Rows are manual. A row is skipped when the account already has as many rows with its date and amount
+// (count rule in lib/dedupe.ts), so re-importing a file, or a file of another type, adds nothing extra. Goes into a manual account or a new one.
 // trigger: draw your own opener (the Add accounts card) instead of the button.
 export function ImportStatement({ accounts, locale, currency, link = false, trigger }: { accounts: Acct[]; locale: string; currency: string; link?: boolean; trigger?: (open: () => void) => React.ReactNode }) {
   const router = useRouter();
@@ -34,6 +36,7 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
   const [err, setErr] = useState("");
   const [pdfFile, setPdfFile] = useState<File | null>(null); // a locked PDF waiting for its password
   const [pdfPass, setPdfPass] = useState("");
+  const [dedupe, setDedupe] = useState(true); // on: a row already in this account is skipped
 
   const result = useMemo((): { rows: Row[]; skipped: number } => {
     if (!parsed) return { rows: [], skipped: 0 };
@@ -120,12 +123,29 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
     const labels = Object.fromEntries((cats ?? []).map((c) => [c.key, c.label]));
     const rows = result.rows.map((r) => {
       const p = applyRules((rules ?? []) as Rule[], { ...r, account_id: acct });
-      return { account_id: acct, date: r.date, amount: r.amount, name: r.name, merchant_name: r.name, import_key: r.key, manual: true,
+      return { account_id: acct, date: r.date, amount: r.amount, name: r.name, merchant_name: r.name, import_key: null, manual: true,
         category_id: p.category_id ?? catId[categoryKey(r.category, labels) ?? ""] ?? null, custom_name: p.custom_name ?? null, ignored: p.ignored ?? false, tags: p.tags ?? [] };
     });
+    // Count rule (lib/dedupe.ts): a row is skipped when the account already holds as many rows with its date and amount,
+    // from any source. Two identical purchases in one file both come in. Turn off to add every row.
+    let toAdd = rows;
+    if (dedupe && rows.length) {
+      const dates = rows.map((r) => r.date).sort();
+      const held: { date: string; amount: number }[] = [];
+      for (let from = 0; ; from += 1000) {
+        const { data: page, error: readErr } = await supabase.from("transactions").select("date, amount").eq("account_id", acct).gte("date", dates[0]).lte("date", dates[dates.length - 1]).order("id").range(from, from + 999);
+        if (readErr) return setBusy(false), setErr("Couldn't check the transactions already in this account.");
+        held.push(...(page ?? []).map((t) => ({ date: t.date, amount: Number(t.amount) })));
+        if ((page ?? []).length < 1000) break;
+      }
+      toAdd = skipKnown(rows, held).fresh;
+    }
     let added = 0;
-    for (let i = 0; i < rows.length; i += 500) {
-      const { data, error } = await supabase.from("transactions").upsert(rows.slice(i, i + 500), { onConflict: "account_id,import_key", ignoreDuplicates: true }).select("id");
+    for (let i = 0; i < toAdd.length; i += 500) {
+      const chunk = toAdd.slice(i, i + 500);
+      // Rows are already filtered by the count rule above, so no import_key is needed.
+      const q = supabase.from("transactions").insert(chunk).select("id");
+      const { data, error } = await q;
       if (error) {
         setBusy(false);
         return setErr(/import_key/.test(error.message) ? "Statement import needs a database update. Open Setup to run it." : `Couldn't save the transactions${added ? ` after ${added}` : ""}.`);
@@ -163,7 +183,7 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
               <div className="card-title">Import a bank statement</div>
               <button type="button" aria-label="Close" onClick={reset} className="p-2 -mr-2 rounded-full hover:bg-[var(--hover)]"><X size={18} /></button>
             </div>
-            <p className="text-sm text-muted">Log in to your bank on a computer, open the account and look for Statements or Download. CSV, OFX, QIF and PDF all work. A PDF stays on this device. Importing the same file again adds nothing new.</p>
+            <p className="text-sm text-muted">Log in to your bank on a computer, open the account and look for Statements or Download. CSV, OFX, QIF and PDF all work. A PDF stays on this device. Importing the same file again adds nothing new unless you turn off the skip option.</p>
 
             <label className="block space-y-1.5">
               <span className="text-sm font-medium">Statement file</span>
@@ -244,6 +264,12 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
               </>
             )}
 
+            {parsed && (
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" checked={dedupe} onChange={(e) => setDedupe(e.target.checked)} className="mt-0.5" />
+                <span>Skip rows already in this account <span className="text-muted">(same date and amount, counted: if the file lists two identical purchases and the account already has one, only the second is added). Turn off to add them all, even if you imported this file before.</span></span>
+              </label>
+            )}
             {err && <p className="text-sm text-bad">{err}</p>}
             {parsed && <button onClick={submit} disabled={busy || !result.rows.length} className="btn-primary w-full !py-2.5">{busy ? "Importing..." : `Import ${result.rows.length} transactions`}</button>}
           </div>

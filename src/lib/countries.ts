@@ -2,7 +2,7 @@
 // money features apply. The single source the onboarding, formatting, bank linking and Optimize pages read.
 // No "@/" imports so tests run with plain node.
 
-export type Provider = "plaid" | "akahu" | "enablebanking" | "basiq" | "belvo" | "csv";
+export type Provider = "plaid" | "akahu" | "enablebanking" | "basiq" | "belvo" | "simplefin" | "csv";
 // Which tax-advantaged account set Optimize shows (src/lib/invest.ts per-country modules).
 export type TaxModule = "us" | "nz" | "au" | "uk" | "ca" | "in" | "ie" | "none";
 
@@ -19,8 +19,8 @@ export type Country = {
 
 // Connectors are chosen from each vendor's public docs (lib/providers/feeds.ts). Countries left on csv: no connector built yet.
 export const COUNTRIES: Country[] = [
-  { code: "US", name: "United States", currency: "USD", locale: "en-US", providers: ["plaid", "csv"], tax: "us", cards: true, regionLabel: "State" },
-  { code: "CA", name: "Canada", currency: "CAD", locale: "en-CA", providers: ["plaid", "csv"], tax: "ca", cards: false, regionLabel: "Province" },
+  { code: "US", name: "United States", currency: "USD", locale: "en-US", providers: ["simplefin", "plaid", "csv"], tax: "us", cards: true, regionLabel: "State" },
+  { code: "CA", name: "Canada", currency: "CAD", locale: "en-CA", providers: ["simplefin", "plaid", "csv"], tax: "ca", cards: false, regionLabel: "Province" },
   { code: "GB", name: "United Kingdom", currency: "GBP", locale: "en-GB", providers: ["enablebanking", "plaid", "csv"], tax: "uk", cards: false },
   { code: "IE", name: "Ireland", currency: "EUR", locale: "en-IE", providers: ["enablebanking", "plaid", "csv"], tax: "ie", cards: false },
   { code: "NZ", name: "New Zealand", currency: "NZD", locale: "en-NZ", providers: ["akahu", "csv"], tax: "nz", cards: false },

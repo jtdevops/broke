@@ -22,6 +22,12 @@ export type CliState = {
 
 export const localBase = (env: Env = process.env) => env.LOCAL_LLM_BASE_URL || "http://localhost:11434/v1";
 
+// Cursor runs on the server's own key (CURSOR_API_KEY in .env), not a per-user connection, so it is listed in every mode.
+export const cursorInfo = (env: Env = process.env): ProviderInfo => ({
+  id: "cursor", label: "Cursor", model: env.CURSOR_MODEL || "default", models: modelsFor("cursor"),
+  ready: !!env.CURSOR_API_KEY, reason: env.CURSOR_API_KEY ? undefined : "Set CURSOR_API_KEY on the server to use Cursor",
+});
+
 // Pure: turn what's installed/signed in into readiness plus the exact next steps.
 export function configured(env: Env, s: CliState): ProviderInfo[] {
   const localModel = env.LOCAL_LLM_MODEL || s.local.models[0] || null;

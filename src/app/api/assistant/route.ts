@@ -5,6 +5,7 @@ import { runViaHelper } from "@/lib/llm/helper";
 import { runCodex, runGemini, runOpencode } from "@/lib/llm/cli-snapshot";
 import { mcpConfigFile, runClaudeCode } from "@/lib/llm/claude-code";
 import { aiMode, chatProvider, levelOf, maskMessages, namesFor, SUMMARY_NOTE, unmaskStream } from "@/lib/llm/gate";
+import { runCursor } from "@/lib/llm/cursor";
 import { runOpenAICompat } from "@/lib/llm/openai-compat";
 import { compatRun, providersFor, type ProviderId } from "@/lib/llm/providers";
 import { makeTools, parseImages, profileText, SYSTEM, type ChatMessage } from "@/lib/llm/shared";
@@ -88,6 +89,7 @@ export async function POST(request: Request) {
         } else if (provider.id === "codex") await runCodex({ system: fullSystem, tools, messages: sent, emit, signal });
         else if (provider.id === "gemini") await runGemini({ system: fullSystem, tools, messages: sent, emit, signal });
         else if (provider.id === "opencode") await runOpencode({ system: fullSystem, tools, messages: sent, emit, signal, model: provider.use ?? provider.model! });
+        else if (provider.id === "cursor") await runCursor({ apiKey: process.env.CURSOR_API_KEY ?? "", model: provider.use, system: fullSystem, tools, messages: sent, emit, signal });
         else await runOpenAICompat({ ...(await compatRun(provider, user.id)), label: provider.label, system: fullSystem, messages: sent, tools, emit, signal });
       } catch (e) {
         console.error("[broke] assistant:", e);

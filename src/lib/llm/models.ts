@@ -1,6 +1,6 @@
 // Which model answers: one saved choice per user (user_metadata.ai_model), used by chat, check-ins and the money plan.
 // Pure, no Node imports: the chat panel and Settings use it too. Run: node src/lib/llm/models.test.ts
-export type ProviderId = "openrouter" | "claude" | "codex" | "gemini" | "opencode" | "local";
+export type ProviderId = "openrouter" | "claude" | "codex" | "gemini" | "opencode" | "local" | "cursor";
 export type ModelOption = { id: string; label: string };
 /** model null = the provider's own default. */
 export type ModelChoice = { provider: ProviderId; model: string | null };
@@ -20,12 +20,21 @@ export const OPENROUTER_MODELS: ModelOption[] = [
   { id: "openrouter/auto", label: "Best model for each question (uses your credits)" },
 ];
 
+// A few model IDs the account listed via Cursor.models.list() on 2026-12-02 (50 in total; the full list is not verified here).
+// Labels are the raw API IDs, not display names. The default is CURSOR_MODEL, "default" unless set.
+export const CURSOR_MODELS: ModelOption[] = [
+  { id: "composer-2.5", label: "composer-2.5" },
+  { id: "claude-sonnet-4-6", label: "claude-sonnet-4-6" },
+  { id: "gpt-5.5", label: "gpt-5.5" },
+  { id: "gemini-3.1-pro", label: "gemini-3.1-pro" },
+];
+
 /** The models a provider can run, besides its default. Codex and Gemini: default only (not installed here, flags unverified).
  * found: what the provider reported (the local server's models, or `opencode models`, open-source ones included). */
 export const modelsFor = (id: ProviderId, found: string[] = []): ModelOption[] =>
-  id === "claude" ? CLAUDE_MODELS : id === "openrouter" ? OPENROUTER_MODELS : id === "local" || id === "opencode" ? found.map((m) => ({ id: m, label: m })) : [];
+  id === "claude" ? CLAUDE_MODELS : id === "openrouter" ? OPENROUTER_MODELS : id === "cursor" ? CURSOR_MODELS : id === "local" || id === "opencode" ? found.map((m) => ({ id: m, label: m })) : [];
 
-const PROVIDERS: ProviderId[] = ["openrouter", "claude", "codex", "gemini", "opencode", "local"];
+const PROVIDERS: ProviderId[] = ["openrouter", "claude", "codex", "gemini", "opencode", "local", "cursor"];
 export function choiceOf(meta: Record<string, unknown> | null | undefined): ModelChoice | null {
   const c = meta?.ai_model as { provider?: unknown; model?: unknown } | undefined;
   if (!c || !PROVIDERS.includes(c.provider as ProviderId)) return null;
