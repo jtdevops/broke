@@ -1,5 +1,6 @@
 import { Merchant } from "@/components/Merchant";
 import { RemoveCopy } from "@/components/PlaidButtons";
+import { SimpleFinResume } from "@/components/SimpleFinChoose";
 import { RemoveTest } from "@/components/ClearTestData";
 import { duplicateItems } from "@/lib/links";
 import { fmtFor, fmtWith } from "@/lib/format";
@@ -19,17 +20,23 @@ export async function LinkedNow({ userId, profile }: { userId: string; profile?:
   const db = createAdminClient();
   const [{ data: items }, { data: accts }] = await Promise.all([
     db.from("plaid_items").select("id, institution_id, institution_name, institution_logo, institution_color, provider, status, last_synced_at, created_at, access_token").eq("user_id", userId).order("created_at"),
-    db.from("accounts").select("id, item_id, name, custom_name, mask, type, current_balance, manual").eq("user_id", userId).order("name"),
+    db.from("accounts").select("id, item_id, name, custom_name, mask, type, current_balance, manual, kept_from").eq("user_id", userId).order("name"),
   ]);
   const money = fmtWith(fmtFor(profile)).money0;
   const pending = new Set(historyPending());
   const conns = (items ?? []).map((i) => ({
     id: i.id as string, name: (i.institution_name as string | null) ?? "Bank", logo: i.institution_logo as string | null, color: i.institution_color as string | null,
-    test: !!(i.access_token as string | null)?.startsWith("access-sandbox-"), broken: i.status !== "ok", synced: i.last_synced_at as string | null,
+    test: !!(i.access_token as string | null)?.startsWith("access-sandbox-"), broken: i.status !== "ok" && i.status !== "choose", unfinished: i.status === "choose", synced: i.last_synced_at as string | null,
     institution_id: i.institution_id as string | null, created_at: i.created_at as string,
     accounts: (accts ?? []).filter((a) => a.item_id === i.id && !a.manual),
   }));
   const manual = (accts ?? []).filter((a) => a.manual);
+  // Accounts kept from a disconnected bank group under that bank's name. Hand-made accounts stay under "Added by hand".
+  const manualGroups = Array.from(manual.reduce((groups, a) => {
+    const name = (a.kept_from as string | null) || "Added by hand";
+    groups.set(name, [...(groups.get(name) ?? []), a]);
+    return groups;
+  }, new Map<string, typeof manual>()));
   const copies = duplicateItems(conns.map((c) => ({ id: c.id, institution_id: c.institution_id, created_at: c.created_at, accounts: c.accounts.map((a) => ({ mask: a.mask as string | null, type: a.type as string | null })) })));
   if (!conns.length && !manual.length)
     return <section className="card p-5 text-sm text-muted">Nothing linked yet. Pick a way to add an account below.</section>;
@@ -48,7 +55,7 @@ export async function LinkedNow({ userId, profile }: { userId: string; profile?:
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium">{c.name}</span>
                 <span className={`text-sm ${c.test ? "text-bad" : c.broken ? "text-bad" : "text-muted"}`}>
-                  {c.test ? "Test bank, not real money" : c.broken ? "Needs you to sign in again" : ago(c.synced)}
+                  {c.test ? "Test bank, not real money" : c.unfinished ? "Not finished: link it again to choose accounts" : c.broken ? "Needs you to sign in again" : ago(c.synced)}
                 </span>
               </div>
               {copies.has(c.id) && (
@@ -57,6 +64,7 @@ export async function LinkedNow({ userId, profile }: { userId: string; profile?:
                   <RemoveCopy itemId={c.id} name={c.name} />
                 </div>
               )}
+              {c.unfinished && <SimpleFinResume itemId={c.id} />}
               {pending.has(c.id) && <p className="text-sm text-muted">Older history is still coming in from the bank. broke checks again every 10 minutes.</p>}
               <ul className="text-sm text-muted">
                 {c.accounts.map((a) => (
@@ -66,14 +74,14 @@ export async function LinkedNow({ userId, profile }: { userId: string; profile?:
             </div>
           </li>
         ))}
-        {manual.length > 0 && (
-          <li className="p-5 space-y-1">
-            <span className="font-medium">Added by hand</span>
+        {manualGroups.map(([name, list]) => (
+          <li key={name} className="p-5 space-y-1">
+            <span className="font-medium">{name}</span>
             <ul className="text-sm text-muted">
-              {manual.map((a) => <li key={a.id} className="flex justify-between gap-3 tabular"><span className="truncate">{label(a)}</span><span>{a.current_balance == null ? "" : money(Number(a.current_balance))}</span></li>)}
+              {list.map((a) => <li key={a.id} className="flex justify-between gap-3 tabular"><span className="truncate">{label(a)}</span><span>{a.current_balance == null ? "" : money(Number(a.current_balance))}</span></li>)}
             </ul>
           </li>
-        )}
+        ))}
       </ul>
       {conns.some((c) => c.test) && (
         <div className="px-5 py-3.5 border-t border-line">

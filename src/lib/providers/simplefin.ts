@@ -99,3 +99,15 @@ export async function simplefinData(access: string, since: string, f: typeof fet
   }
   return { accounts, txns };
 }
+
+// The bank accounts a link can choose from. balances-only: no transactions, so this is one small request.
+export async function simplefinAccountList(access: string, f: typeof fetch = fetch) {
+  const u = new URL(access);
+  const auth = 'Basic ' + Buffer.from(decodeURIComponent(u.username) + ':' + decodeURIComponent(u.password)).toString('base64');
+  const path = u.pathname.endsWith('/') ? u.pathname.slice(0, -1) : u.pathname;
+  const url = u.origin + path + '/accounts?' + new URLSearchParams({ version: '2', 'balances-only': '1' }).toString();
+  const res = await f(url, { headers: { Authorization: auth }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw Object.assign(new Error(`SimpleFIN said ${res.status}`), { code: `SIMPLEFIN_${res.status}` });
+  const body = (await res.json()) as { accounts?: SimpleFinAccount[] };
+  return (body.accounts ?? []).map((a) => ({ id: a.id, name: a.name || a.id, org: a.org?.name ?? null, balance: num(a.balance), currency: a.currency ?? null }));
+}

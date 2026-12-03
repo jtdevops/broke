@@ -1,6 +1,6 @@
 // Run: node src/lib/providers/simplefin.test.ts
 import assert from 'node:assert/strict';
-import { claimAccessUrl, claimUrlFrom, simplefinAccount, simplefinData, simplefinTxn } from './simplefin.ts';
+import { claimAccessUrl, claimUrlFrom, simplefinAccount, simplefinAccountList, simplefinData, simplefinTxn } from './simplefin.ts';
 
 const day = 864e5;
 const posted = 1788595200;
@@ -40,6 +40,20 @@ assert.equal(simplefinAccount({ id: 'k', name: 'Chequing', balance: '10.5' }, 'B
 {
   const f = (async () => new Response('https://u:p@bridge.simplefin.org/simplefin/accounts')) as typeof fetch;
   assert.equal(await claimAccessUrl(token, f), 'https://u:p@bridge.simplefin.org/simplefin/accounts');
+}
+
+// The account list for the picker: balances-only, no transactions, credentials only in the Basic header.
+{
+  const seen: string[] = [];
+  const f = (async (url: string, init?: RequestInit) => {
+    seen.push(String(url));
+    assert.match(String((init!.headers as Record<string, string>).Authorization), /^Basic /);
+    return new Response(JSON.stringify({ accounts: [{ id: 'a1', name: 'Chequing', balance: '10.5', currency: 'USD', org: { name: 'Bank' } }] }));
+  }) as typeof fetch;
+  const list = await simplefinAccountList('https://user:pw@bridge.simplefin.org/simplefin', f);
+  assert.match(seen[0], /balances-only=1/);
+  assert.ok(!seen[0].includes('user:pw') && !seen[0].includes('@'));
+  assert.deepEqual(list, [{ id: 'a1', name: 'Chequing', org: 'Bank', balance: 10.5, currency: 'USD' }]);
 }
 
 console.log('simplefin: ok');

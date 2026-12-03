@@ -134,19 +134,19 @@ export function AddAccountLink() {
   );
 }
 
-/** Reconnect (when broken) and Remove, with a confirm step, for one bank connection. */
+/** Reconnect (when broken) and Disconnect, with a confirm step, for one bank connection. Disconnect keeps its accounts and transactions. */
 export function ConnectionActions({ itemId, broken, name }: { itemId: string; broken: boolean; name: string }) {
   const router = useRouter();
   const { start, busy, error } = useLinkBank(itemId);
   const [confirm, setConfirm] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState("");
-  async function remove() {
+  async function disconnect() {
     setRemoving(true);
     setRemoveError("");
-    const res = await fetch("/api/plaid/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ itemId }) });
+    const res = await fetch("/api/plaid/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ itemId, mode: "disconnect" }) });
     setRemoving(false);
-    if (!res.ok) return setRemoveError((await res.json().catch(() => ({}))).error ?? "Couldn't remove it");
+    if (!res.ok) return setRemoveError((await res.json().catch(() => ({}))).error ?? "Couldn't disconnect it");
     setConfirm(false);
     router.refresh();
   }
@@ -155,14 +155,14 @@ export function ConnectionActions({ itemId, broken, name }: { itemId: string; br
       <span className="flex items-center gap-2">
         {confirm ? (
           <>
-            <span className="text-xs text-muted">Remove {name} and its transactions?</span>
-            <button className="btn text-bad" onClick={remove} disabled={removing}>{removing ? "Removing..." : "Remove"}</button>
+            <span className="text-xs text-muted">Disconnect {name}? Its accounts and transactions stay, as accounts you added by hand, until you delete them.</span>
+            <button className="btn" onClick={disconnect} disabled={removing}>{removing ? "Disconnecting..." : "Disconnect"}</button>
             <button className="btn" onClick={() => setConfirm(false)} disabled={removing}>Cancel</button>
           </>
         ) : (
           <>
             {broken && <button className="btn-primary" onClick={() => start()} disabled={busy}>{busy ? "Reconnecting..." : "Reconnect"}</button>}
-            <button className="btn" onClick={() => setConfirm(true)}>Remove</button>
+            <button className="btn" onClick={() => setConfirm(true)}>Disconnect</button>
           </>
         )}
       </span>
@@ -219,7 +219,7 @@ export function RemoveCopy({ itemId, name }: { itemId: string; name: string }) {
   async function remove() {
     setBusy(true);
     setErr("");
-    const res = await fetch("/api/plaid/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ itemId }) }).catch(() => null);
+    const res = await fetch("/api/plaid/remove", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ itemId, mode: "delete" }) }).catch(() => null);
     setBusy(false);
     if (!res?.ok) return setErr("Couldn't remove it. Try again.");
     router.refresh();

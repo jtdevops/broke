@@ -4,16 +4,17 @@ import { categoryKey, plaid, PLAID_COUNTRIES } from "@/lib/plaid";
 import { akahuTokens } from "@/lib/providers";
 import { akahuAccounts, akahuTransactions, toAccount, toTxn } from "@/lib/providers/akahu";
 import { feedData, isFeed, type FeedAccount, type FeedId, type FeedTxn } from "@/lib/providers/feeds";
-import { accessRef, simplefinData } from "@/lib/providers/simplefin";
+import { accessRef, simplefinAccountList, simplefinData } from "@/lib/providers/simplefin";
+import { checkChoices, simplefinRawId, skipIds, suggestTargets, type Choice } from "@/lib/simplefin-picks";
 import { recordingFetch, rawSyncRoot, saveRawFile } from "@/lib/raw-sync";
 import { skipKnown } from "@/lib/dedupe";
 import { applyRules, RULE_COLS, type Rule } from "@/lib/rules";
 import { pairTransfers } from "@/lib/transfers";
 import { createAdminClient } from "@/utils/supabase/admin";
 
-type Item = { id: string; user_id: string; access_token: string | null; cursor: string | null; provider?: string | null };
+type Item = { id: string; user_id: string; access_token: string | null; cursor: string | null; provider?: string | null; status?: string | null; skip_accounts?: string[] | null };
 type PlaidItem = Item & { access_token: string };
-export const ITEM_COLS = "id, user_id, access_token, cursor, provider";
+export const ITEM_COLS = "id, user_id, access_token, cursor, provider, status, skip_accounts";
 
 // One connection, whichever service it comes through. Each writes the same accounts and transactions tables.
 // The made-up bank (api/demo-bank) has nothing to fetch.
@@ -364,23 +365,71 @@ async function syncFeed(item: Item, id: FeedId) {
 
 // SimpleFIN: the Setup Token was claimed for an Access URL (a credential). It is stored in access_token, like the other feeds.
 // Keyed by a hash of the Access URL, so the URL itself never appears in the row key.
-export async function linkSimpleFin(userId: string, access: string) {
+export async function startSimpleFin(userId: string, access: string) {
   const db = createAdminClient();
   const ref = accessRef(access);
+  // Nothing syncs yet: the connection waits on 'choose' until the user picks its accounts.
   const { data: item, error } = await db.from("plaid_items")
-    .upsert({ user_id: userId, provider: "simplefin", plaid_item_id: `simplefin:${ref}`, access_token: access, institution_name: "SimpleFIN", institution_logo: null }, { onConflict: "plaid_item_id" })
-    .select(ITEM_COLS).single();
+    .upsert({ user_id: userId, provider: "simplefin", plaid_item_id: `simplefin:${ref}`, access_token: access, institution_name: "SimpleFIN", institution_logo: null, status: "choose", skip_accounts: [] }, { onConflict: "plaid_item_id" })
+    .select("id").single();
   if (error) throw error;
-  return syncSimpleFin(item as Item);
+  return simplefinChoices(item.id as string, userId, access);
+}
+
+// The bank accounts this connection can add, and the manual accounts (kept or added by hand) one can attach to.
+// Each bank account is suggested a kept account from an earlier link with the same SimpleFIN id, else 'new'.
+export async function simplefinChoices(itemId: string, userId: string, access: string) {
+  const db = createAdminClient();
+  const accounts = await simplefinAccountList(access);
+  const { data: manual, error } = await db.from("accounts").select("id, name, custom_name, mask, plaid_account_id").eq("user_id", userId).eq("manual", true).is("item_id", null);
+  if (error) throw error;
+  const targets = (manual ?? []).map((m) => ({ id: m.id as string, label: `${m.custom_name || m.name}${m.mask ? ` ··${m.mask}` : ""}`, plaid_account_id: m.plaid_account_id as string | null }));
+  const suggested = suggestTargets(accounts, targets.map((t) => ({ uuid: t.id, plaid_account_id: t.plaid_account_id })));
+  return { itemId, accounts: suggested, manual: targets.map(({ id, label }) => ({ id, label })) };
+}
+
+// Saves the picks for a staged connection: each chosen bank account moves onto its manual account, skipped ones are
+// recorded, then the first sync runs. checkChoices refuses anything that would attach two bank accounts to one account.
+export async function finishSimpleFin(userId: string, itemId: string, choices: Choice[]) {
+  const db = createAdminClient();
+  const { data, error } = await db.from("plaid_items").select(ITEM_COLS).eq("id", itemId).eq("user_id", userId).eq("provider", "simplefin").eq("status", "choose").maybeSingle();
+  if (error) throw error;
+  const item = data as Item | null;
+  if (!item?.access_token) throw Object.assign(new Error("This connection has no Access URL. Link SimpleFIN again."), { code: "SIMPLEFIN_ACCESS" });
+  const accounts = await simplefinAccountList(item.access_token);
+  const { data: manual } = await db.from("accounts").select("id").eq("user_id", userId).eq("manual", true).is("item_id", null);
+  const problem = checkChoices(choices, accounts.map((a) => a.id), (manual ?? []).map((m) => m.id as string));
+  if (problem) throw Object.assign(new Error(problem), { code: "SIMPLEFIN_CHOICES" });
+  const ref = accessRef(item.access_token);
+  for (const c of choices) {
+    if (c.target === "new" || c.target === "skip") continue;
+    const plaidAccountId = `simplefin:${ref}:${c.id}`;
+    const { data: clash } = await db.from("accounts").select("id").eq("plaid_account_id", plaidAccountId).neq("id", c.target).maybeSingle();
+    if (clash) throw Object.assign(new Error("That bank account is already linked. Refresh the page and try again."), { code: "SIMPLEFIN_CHOICES" });
+    const { error: moveErr } = await db.from("accounts").update({ plaid_account_id: plaidAccountId, item_id: item.id, manual: false, kept_from: null }).eq("id", c.target).eq("user_id", userId);
+    if (moveErr) throw moveErr;
+  }
+  const { error: upErr } = await db.from("plaid_items").update({ status: "ok", error: null, skip_accounts: skipIds(choices) }).eq("id", item.id);
+  if (upErr) throw upErr;
+  return syncSimpleFin(item);
 }
 
 // First sync reaches back 90 days: SimpleFIN allows about 24 requests a day and 90 days per request.
+// A connection still on 'choose' syncs nothing, and accounts the user skipped are left out.
 async function syncSimpleFin(item: Item) {
   if (!item.access_token) throw Object.assign(new Error("This connection has no Access URL. Link SimpleFIN again."), { code: "SIMPLEFIN_ACCESS" });
+  const db = createAdminClient();
+  const { data: row } = await db.from("plaid_items").select("status, skip_accounts").eq("id", item.id).maybeSingle();
+  if (row?.status === "choose") return { added: 0, modified: 0, removed: 0 };
+  const skip = new Set<string>((row?.skip_accounts as string[] | null) ?? []);
   const since = item.cursor ? syncSince(item) : new Date(Date.now() - 90 * 864e5).toISOString();
-  const { accounts, txns } = await simplefinData(item.access_token, since, await fetchFor(item, 'simplefin'));
+  const data = await simplefinData(item.access_token, since, await fetchFor(item, 'simplefin'));
+  const wanted = (ref: string) => !skip.has(simplefinRawId(ref));
+  const accounts = data.accounts.filter((a) => wanted(a.plaid_account_id));
+  const txns = data.txns.filter((t) => wanted(t.account_ref));
   return saveFeed(item, accounts, txns, true);
 }
+
 
 const syncSince = (item: Item) => (item.cursor ? new Date(new Date(item.cursor).getTime() - 14 * 864e5) : new Date(Date.now() - 730 * 864e5)).toISOString();
 
@@ -427,7 +476,7 @@ async function saveFeed(item: Item, accounts: FeedAccount[] | ReturnType<typeof 
   const db = createAdminClient();
   const { data: saved, error: acctErr } = await db
     .from("accounts")
-    .upsert((accounts as FeedAccount[]).map((a) => ({ ...a, user_id: item.user_id, item_id: item.id })), { onConflict: "plaid_account_id" })
+    .upsert((accounts as FeedAccount[]).map((a) => ({ ...a, user_id: item.user_id, item_id: item.id, manual: false })), { onConflict: "plaid_account_id" })
     .select("id, plaid_account_id");
   if (acctErr) throw acctErr;
   const accountId = new Map((saved ?? []).map((a) => [a.plaid_account_id, a.id]));

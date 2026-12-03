@@ -2,14 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { toast } from "@/components/Toast";
+import { SimpleFinPicker, type Picker } from "@/components/SimpleFinChoose";
 
-// Paste a SimpleFIN Setup Token once. The server claims it and keeps the Access URL. The token is cleared from the page after use.
+// Paste a SimpleFIN Setup Token once. The server claims it and keeps the Access URL, then you choose which bank accounts to add.
+// The token is cleared from the page after use. "Later" keeps the connection, to finish from the Linked list.
 export function SimpleFinConnect() {
   const router = useRouter();
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [pick, setPick] = useState<Picker | null>(null);
 
   async function go(e: React.FormEvent) {
     e.preventDefault();
@@ -19,13 +21,18 @@ export function SimpleFinConnect() {
     const body = await res?.json().catch(() => ({}));
     setToken("");
     setBusy(false);
-    if (res?.ok) {
-      toast("SimpleFIN linked");
-      router.refresh();
-      return;
-    }
+    if (res?.ok) return setPick(body as Picker);
     setErr(body?.error ?? "Couldn't link SimpleFIN.");
   }
+
+  if (pick)
+    return (
+      <SimpleFinPicker
+        data={pick}
+        onDone={() => { setPick(null); router.refresh(); }}
+        onLater={() => { setPick(null); router.refresh(); }}
+      />
+    );
 
   return (
     <form onSubmit={go} className="card p-5 space-y-3">
