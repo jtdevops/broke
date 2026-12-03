@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { revokeItem } from "@/lib/plaid";
+import { clearRawFiles, rawSyncRoot } from "@/lib/raw-sync";
 import { sameOrigin } from "@/lib/setup";
 import { createAdminClient } from "@/utils/supabase/admin";
 import { createClient } from "@/utils/supabase/server";
@@ -31,6 +32,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Couldn't clear everything. Try again." }, { status: 500 });
     }
   }
+  // Raw bank responses saved as files (Settings, "Save raw bank data") for this user.
+  if (!stuck.length) await clearRawFiles(rawSyncRoot(), user.id).catch((e) => console.error("[broke] clear raw files:", e));
   if (stuck.length) return NextResponse.json({ error: `Plaid couldn't disconnect ${stuck.join(", ")}. Try again in a moment.` }, { status: 502 });
   return NextResponse.json({ ok: true });
 }

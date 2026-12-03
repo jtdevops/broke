@@ -5,6 +5,7 @@ import { akahuTokens } from "@/lib/providers";
 import { akahuAccounts, akahuTransactions, toAccount, toTxn } from "@/lib/providers/akahu";
 import { feedData, isFeed, type FeedAccount, type FeedId, type FeedTxn } from "@/lib/providers/feeds";
 import { accessRef, simplefinData } from "@/lib/providers/simplefin";
+import { recordingFetch, rawSyncRoot, saveRawFile } from "@/lib/raw-sync";
 import { skipKnown } from "@/lib/dedupe";
 import { applyRules, RULE_COLS, type Rule } from "@/lib/rules";
 import { pairTransfers } from "@/lib/transfers";
@@ -348,15 +349,16 @@ export async function linkAkahu(userId: string) {
 async function syncAkahu(item: Item) {
   const tok = akahuTokens();
   if (!tok) throw Object.assign(new Error("Akahu keys are missing. Add them on the Setup page."), { code: "AKAHU_KEYS" });
-  const accounts = (await akahuAccounts(tok)).map(toAccount);
-  const txns = (await akahuTransactions(tok, syncSince(item))).map(toTxn).map(({ akahu_account, ...t }) => ({ ...t, account_ref: `akahu:${akahu_account}` }));
+  const f = await fetchFor(item, 'akahu');
+  const accounts = (await akahuAccounts(tok, f)).map(toAccount);
+  const txns = (await akahuTransactions(tok, syncSince(item), f)).map(toTxn).map(({ akahu_account, ...t }) => ({ ...t, account_ref: `akahu:${akahu_account}` }));
   return saveFeed(item, accounts, txns);
 }
 
 // A hosted-consent connection: the vendor's reference is in access_token.
 async function syncFeed(item: Item, id: FeedId) {
   if (!item.access_token) throw Object.assign(new Error("This connection has no consent. Link the bank again."), { code: "FEED_CONSENT" });
-  const { accounts, txns } = await feedData(id, process.env, item.access_token, syncSince(item));
+  const { accounts, txns } = await feedData(id, process.env, item.access_token, syncSince(item), await fetchFor(item, id));
   return saveFeed(item, accounts, txns);
 }
 
@@ -376,11 +378,27 @@ export async function linkSimpleFin(userId: string, access: string) {
 async function syncSimpleFin(item: Item) {
   if (!item.access_token) throw Object.assign(new Error("This connection has no Access URL. Link SimpleFIN again."), { code: "SIMPLEFIN_ACCESS" });
   const since = item.cursor ? syncSince(item) : new Date(Date.now() - 90 * 864e5).toISOString();
-  const { accounts, txns } = await simplefinData(item.access_token, since);
+  const { accounts, txns } = await simplefinData(item.access_token, since, await fetchFor(item, 'simplefin'));
   return saveFeed(item, accounts, txns, true);
 }
 
 const syncSince = (item: Item) => (item.cursor ? new Date(new Date(item.cursor).getTime() - 14 * 864e5) : new Date(Date.now() - 730 * 864e5)).toISOString();
+
+// Raw bank responses are kept only when 'Save raw bank data' is on (user_metadata.save_raw_sync, off by default).
+// Each response is saved before sync.ts maps it. A failed save is logged and the sync carries on.
+async function fetchFor(item: Item, provider: string): Promise<typeof fetch> {
+  const db = createAdminClient();
+  const { data } = await db.auth.admin.getUserById(item.user_id);
+  if (data?.user?.user_metadata?.save_raw_sync !== true) return fetch;
+  const root = rawSyncRoot();
+  return recordingFetch(async (r) => {
+    try {
+      await saveRawFile(root, item.user_id, provider, r);
+    } catch (e) {
+      console.error('[broke] raw bank save:', (e as Error).message);
+    }
+  });
+}
 
 /** One hosted-consent connection for this user. The first sync runs in the same step. */
 export async function linkFeed(userId: string, id: FeedId, ref: string, institution: string, token: string) {

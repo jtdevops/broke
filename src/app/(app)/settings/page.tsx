@@ -27,6 +27,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       email={user?.email ?? ""}
       profile={user?.user_metadata?.profile ?? {}}
       aiMode={modeOf(user?.user_metadata)}
+      rawSync={user?.user_metadata?.save_raw_sync === true}
       mode={mode}
       testItems={(testItems ?? []).map((i) => ({ id: i.id as string, name: (i.institution_name as string | null) ?? "Test bank" }))}
       message={db && Object.hasOwn(DB_MESSAGES, db) ? DB_MESSAGES[db] : undefined}

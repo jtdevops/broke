@@ -42,7 +42,7 @@ const groupOf = (s: Section): Group => PLACE[s.id] ?? (/bank/i.test(`${s.title} 
 const SERVER: Group[] = ["banks", "database", "referrals", "advanced"];
 const attention = (s: Section) => s.status === "error" || (s.status === "todo" && s.kind !== "more");
 
-export function Settings({ signedIn, local, folder, repo, update, email, profile, mode, testItems, message, aiMode }: { signedIn: boolean; local: boolean; folder: string; repo: string | null; update: boolean; email: string; profile: Profile; mode: Mode; testItems: { id: string; name: string }[]; message?: string; aiMode: AiMode }) {
+export function Settings({ signedIn, local, folder, repo, update, email, profile, mode, testItems, message, aiMode, rawSync }: { signedIn: boolean; local: boolean; folder: string; repo: string | null; update: boolean; email: string; profile: Profile; mode: Mode; testItems: { id: string; name: string }[]; message?: string; aiMode: AiMode; rawSync: boolean }) {
   const [group, setGroup] = useState<Group>("profile");
   const [data, setData] = useState<SetupStatus | null>(null);
   const [failed, setFailed] = useState(false);
@@ -137,6 +137,7 @@ export function Settings({ signedIn, local, folder, repo, update, email, profile
           <Card title="Managed by the server owner" what="Bank keys, the database and the AI model are set up on the computer that runs broke. Open broke there to change them." />
         )}
         {local && !data && !failed && !["profile", "appearance", "improve"].includes(group) && <div className="card h-40 animate-pulse" aria-busy="true" />}
+        {group === "banks" && <RawSyncCard initial={rawSync} />}
         {group === "banks" && testItems.length > 0 && (
           <div id="test-data">
             <Card title="Test data" what="Plaid's made-up banks and everything worked out from them. Delete them before you rely on your real numbers.">
@@ -450,6 +451,31 @@ function Generic({ v, money }: { v: unknown; money: (n: unknown) => string }) {
   if (Array.isArray(v)) return <Rows rows={v.map((x, i) => [show("", x), String(i + 1)])} />;
   if (!isObj(v)) return <p className="text-sm">{show("", v)}</p>;
   return <Rows rows={Object.entries(v).map(([k, x]) => [words(k), show(k, x)])} />;
+}
+
+// 'Save raw bank data': off by default. On, each bank response is kept as it arrives, before broke maps it into rows.
+function RawSyncCard({ initial }: { initial: boolean }) {
+  const [on, setOn] = useState(initial);
+  const [msg, setMsg] = useState("");
+  async function pick(v: boolean) {
+    const before = on;
+    setOn(v);
+    setMsg("");
+    const { error } = await updateMeta(createClient(), { data: { save_raw_sync: v } });
+    if (error) {
+      setOn(before);
+      return setMsg("Couldn't save that. Try again.");
+    }
+    setMsg(v ? "Saved. The next sync keeps its responses." : "Saved. Nothing more is kept.");
+  }
+  return (
+    <Card title="Save raw bank data" what="Keeps each response from your bank as a JSON file before broke reads it, so you can see every field it sends. Each response is saved as a JSON file in data/raw-sync next to docker-compose.yml on the host. Off by default. Files hold account numbers, balances and transaction descriptions. Covers SimpleFIN, Akahu and the other hosted-consent banks; Plaid isn't included yet. Clear my data deletes them.">
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" role="switch" aria-checked={on} className="btn" onClick={() => pick(!on)}>{on ? "On: saving raw data" : "Off"}</button>
+        {msg && <span role="status" className="text-sm text-muted">{msg}</span>}
+      </div>
+    </Card>
+  );
 }
 
 type Check = { ok: boolean; message: string } | null;
