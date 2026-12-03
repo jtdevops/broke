@@ -120,7 +120,7 @@ export default async function Accounts() {
                     return <span className="size-9 rounded-full bg-canvas grid place-items-center shrink-0"><RowIcon size={17} strokeWidth={1.6} aria-hidden /></span>;
                   })()}
                   <div className="flex-1 min-w-0">
-                    <div className="truncate">{a.custom_name || a.name} <span className="text-muted">{a.mask ? `··${a.mask}` : ""}</span></div>
+                    <Link href={`/transactions?account=${a.id}`} className="block truncate hover:underline" title="View this account's transactions">{a.custom_name || a.name} <span className="text-muted">{a.mask ? `··${a.mask}` : ""}</span></Link>
                     <div className="text-xs text-muted">{a.item.institution_name}{a.subtype ? ` · ${subtypeLabel(a.subtype)}` : ""}</div>
                   </div>
                   <span className="tabular font-medium">{money(a.current_balance, a.currency)}</span>

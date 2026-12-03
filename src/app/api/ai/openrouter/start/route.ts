@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { authStart } from "@/lib/llm/openrouter";
+import { requestOrigin } from "@/lib/request-origin";
 import { createClient } from "@/utils/supabase/server";
 
 // "Connect OpenRouter": remembers the PKCE secret in a short-lived cookie and sends the user to approve broke.
 export async function GET(request: Request) {
-  const { origin } = new URL(request.url);
+  const origin = requestOrigin(request);
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.redirect(`${origin}/login`);
   const { url, verifier, state } = authStart(`${origin}/api/ai/openrouter/callback`);
