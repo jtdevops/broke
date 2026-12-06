@@ -1,6 +1,6 @@
 // Run: node src/lib/insights.test.ts
 import assert from "node:assert/strict";
-import { billsDueThisMonth, cashWords, toldMonthly, idleCash, leftThisMonth, matchCheck, matchGap, safeToSpend, typicalMonth, type Acct, type Stream } from "./insights.ts";
+import { billsDueThisMonth, cashWords, toldMonthly, idleCash, leftThisMonth, matchCheck, matchGap, resetAfter, extraOn, extraEnded, activeReserve, safeToSpend, typicalMonth, type Acct, type Stream } from "./insights.ts";
 
 const acct = (subtype: string, bal: number, extra: Partial<Acct> = {}): Acct =>
   ({ type: "depository", subtype, current_balance: bal, available_balance: null, included: true, ...extra });
@@ -122,3 +122,45 @@ assert.equal(toldMonthly({ amount: 4000, every: "MONTHLY" }), 4000);
 assert.equal(toldMonthly({ amount: 0, every: "MONTHLY" }), null);
 assert.equal(toldMonthly({ amount: 100, every: "SOMETIMES" }), null);
 assert.equal(toldMonthly(undefined), null);
+
+// Savings transfers. Biweekly pay on Oct 30 (the one before, Oct 16, is already past), today Oct 22.
+const onPayday = safeToSpend(accts, streams, "2026-10-22", { on: true, transfer: { amount: 1000, timing: "payday" } });
+assert.equal(Math.round(onPayday.safe * 100), Math.round((23000 - 1815.49 - 1000) * 100));
+assert.deepEqual(onPayday.transfers, [{ name: "Savings transfer", date: "2026-10-30", amount: 1000 }]);
+// Three days after pay: Nov 2, which is after the next payday but is the transfer tied to that pay.
+const threeDays = safeToSpend(accts, streams, "2026-10-22", { on: true, transfer: { amount: 1000, timing: "days", days: 3 } });
+assert.deepEqual(threeDays.transfers.map((t) => t.date), ["2026-11-02"]);
+// First Sunday on or after payday (Oct 30 is a Friday): Nov 1.
+const sunday = safeToSpend(accts, streams, "2026-10-22", { on: true, transfer: { amount: 1000, timing: "weekday", weekday: 0 } });
+assert.deepEqual(sunday.transfers.map((t) => t.date), ["2026-11-01"]);
+// The previous pay's transfer still counts if it has not gone out: Oct 16 + 3 = Oct 19, after today Oct 17.
+const earlier = safeToSpend(accts, streams, "2026-10-17", { on: true, transfer: { amount: 1000, timing: "days", days: 3 } });
+assert.deepEqual(earlier.transfers.map((t) => t.date), ["2026-10-19", "2026-11-02"]);
+// Extra only, transfer plus extra, extra not started yet, and a custom reset before payday.
+const extra = safeToSpend(accts, streams, "2026-10-22", { on: true, extra: { amount: 500, enabled: true, from: "2026-10-01" } });
+assert.deepEqual(extra.transfers, [{ name: "Extra savings", date: "2026-10-30", amount: 500 }]);
+assert.equal(safeToSpend(accts, streams, "2026-10-22", { on: true, transfer: { amount: 1000, timing: "payday" }, extra: { amount: 500, enabled: true, from: "2026-10-01" } }).transfers[0].amount, 1500);
+assert.equal(safeToSpend(accts, streams, "2026-10-22", { on: true, extra: { amount: 500, enabled: true, from: "2026-11-01" } }).transfers.length, 0, "extra not started yet");
+assert.equal(safeToSpend(accts, streams, "2026-10-22", { on: true, extra: { amount: 500, enabled: true, from: "2026-10-01", resetOn: "10-25" } }).transfers.length, 0, "reset before payday");
+assert.equal(resetAfter("2026-12-20"), "2027-01-01");
+assert.equal(resetAfter("2026-01-01"), "2027-01-01");
+assert.equal(resetAfter("2026-10-01", "01-07"), "2027-01-07");
+assert.equal(extraOn("2026-12-31", { amount: 1, enabled: true, from: "2026-12-20" }), true);
+assert.equal(extraOn("2027-01-01", { amount: 1, enabled: true, from: "2026-12-20" }), false);
+assert.equal(extraOn("2026-12-10", { amount: 1, enabled: false, from: "2026-12-01" }), false, "turned off");
+// The extra is off unless turned on, and counts nothing once the Jan 1 reset has passed.
+assert.equal(safeToSpend(accts, streams, '2026-10-22', { on: true, extra: { amount: 500, enabled: false, from: '2026-10-01' } }).transfers.length, 0, 'extra off');
+assert.equal(safeToSpend(accts, streams, '2027-01-05', { on: true, extra: { amount: 500, enabled: true, from: '2026-10-01' } }).transfers.length, 0, 'extra after the reset');
+assert.equal(extraEnded({ amount: 500, enabled: true, from: '2026-10-01' }, '2027-01-01'), true);
+assert.equal(extraEnded({ amount: 500, enabled: true, from: '2026-10-01' }, '2026-12-31'), false);
+assert.equal(extraEnded({ amount: 500, enabled: false, from: '2026-10-01' }, '2027-01-01'), false);
+assert.equal(extraOn('2027-03-01', { amount: 1, enabled: true, from: '2026-12-20' }), false, 'off after the reset');
+assert.equal(extraOn('2027-03-01', { amount: 1, enabled: true, from: '2027-03-01' }), true, 'turned on again');
+assert.deepEqual(activeReserve({ transfer: { amount: 1000, timing: 'payday' } }), {}, 'off by default');
+assert.equal(safeToSpend(accts, streams, '2026-10-22', activeReserve({ transfer: { amount: 1000, timing: 'payday' } })).transfers.length, 0, 'off counts nothing');
+assert.equal(safeToSpend(accts, streams, '2026-10-22', activeReserve({ on: true, transfer: { amount: 1000, timing: 'payday' } })).transfers.length, 1, 'on counts the transfer');
+assert.equal(extraOn('2026-12-20', { amount: 1, enabled: true, from: '2026-12-01', until: '2026-12-20' }), true, 'until day counts');
+assert.equal(extraOn('2026-12-21', { amount: 1, enabled: true, from: '2026-12-01', until: '2026-12-20' }), false, 'stops on the until date');
+assert.equal(extraEnded({ amount: 1, enabled: true, from: '2026-12-01', until: '2026-12-20' }, '2026-12-21'), true, 'ended after until');
+assert.equal(extraEnded({ amount: 1, enabled: true, from: '2026-12-01', until: '2026-12-20' }, '2026-12-20'), false, 'not ended on until');
+console.log("transfers ok");

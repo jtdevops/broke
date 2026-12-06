@@ -16,14 +16,21 @@ const KINDS = [
   { value: "other", label: "Something else (cash, a car, a home)" },
 ];
 
+const CUTOFF_DAYS = [
+  { value: "", label: "None (no Period column)" },
+  ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
+];
+
 // Rename an account, say what kind it is, or delete it. The kind decides where it counts: a credit card's balance is a
 // debt and its purchases are spending on the card. Linked accounts come back on the next sync, so only accounts you
 // added or imported can be deleted; a linked one is hidden instead, or its bank removed under Connections.
-export function AccountEdit({ id, name, bankName, type, manual }: { id: string; name: string; bankName: string; type: string; manual: boolean }) {
+// Optional bill_cutoff_day (1–31) shows a Period column on Activity that resets on that day each month.
+export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = null }: { id: string; name: string; bankName: string; type: string; manual: boolean; billCutoffDay?: number | null }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState(name);
   const [kind, setKind] = useState(type);
+  const [cutoff, setCutoff] = useState(billCutoffDay != null ? String(billCutoffDay) : "");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState("");
@@ -32,12 +39,16 @@ export function AccountEdit({ id, name, bankName, type, manual }: { id: string; 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
-    const patch: Record<string, unknown> = { custom_name: label.trim() && label.trim() !== bankName ? label.trim() : null };
+    const day = cutoff ? Number(cutoff) : null;
+    const patch: Record<string, unknown> = {
+      custom_name: label.trim() && label.trim() !== bankName ? label.trim() : null,
+      bill_cutoff_day: day != null && day >= 1 && day <= 31 ? day : null,
+    };
     if (kind !== type) patch.type_override = kind;
     // RLS blocks with 0 rows, not an error.
     const { data, error } = await createClient().from("accounts").update(patch).eq("id", id).select("id");
     setBusy(false);
-    if (error || !data?.length) return setErr(/type_override/.test(error?.message ?? "") ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
+    if (error || !data?.length) return setErr(/type_override|bill_cutoff/.test(error?.message ?? "") ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
     close();
     toast("Saved");
     router.refresh();
@@ -73,6 +84,11 @@ export function AccountEdit({ id, name, bankName, type, manual }: { id: string; 
               <span className="block text-sm font-medium">What kind of account is it?</span>
               <Dropdown label="Kind of account" placeholder="Choose a kind" value={kind} onChange={setKind} options={KINDS} />
               <p className="text-xs text-muted">A credit card&apos;s balance counts as money you owe. A bank account&apos;s counts as money you have.</p>
+            </div>
+            <div className="space-y-1.5">
+              <span className="block text-sm font-medium">Bill cut-off day</span>
+              <Dropdown label="Bill cut-off day" placeholder="None" value={cutoff} onChange={setCutoff} options={CUTOFF_DAYS} />
+              <p className="text-xs text-muted">Optional. When set, Activity shows a Period column that resets on this day each month (for example 5 for a bill that cuts on the 5th).</p>
             </div>
             {err && <p className="text-sm text-bad">{err}</p>}
             <button disabled={busy} className="btn-primary w-full !py-2.5">{busy && !confirm ? "Saving..." : "Save"}</button>

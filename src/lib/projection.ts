@@ -1,6 +1,6 @@
 // What following the money plan could be worth over time: kept money, money invested and its growth, and tax saved.
 // Pure: no "@/" imports, so `node src/lib/projection.test.ts` runs it directly.
-import { HYSA_APY } from "./insights.ts";
+import { HYSA_APY, addDays, extraOn, transferDate, type Reserve } from "./insights.ts";
 import { deterministicMoves, ladder, type Facts } from "./plan.ts";
 
 // Assumptions, not quotes. Each one is named next to the chart.
@@ -65,6 +65,27 @@ export function flows(moves: PMove[], today: string, rate: number | null, later:
   }
   if (later && later.fund > 0) out.push({ layer: "later", bucket: "savings", start: 0, end: later.fundMonths, monthly: later.fund / later.fundMonths, lump: 0, done: false });
   return out;
+}
+
+// Pay dates from next, one every gap days, up to `months` from today.
+export function payDates(next: string, gap: number, today: string, months: number): string[] {
+  const end = addDays(today, Math.round(months * 30.44));
+  const out: string[] = [];
+  for (let d = next; d <= end && out.length < 500; d = addDays(d, gap)) if (d >= today) out.push(d);
+  return out;
+}
+
+// Savings moved out of the account on each pay: the transfer, plus any extra in its window. A deduction from kept money on the day it leaves.
+export function reserveFlows(reserve: Reserve | undefined, pays: string[], today: string): Flow[] {
+  if (!reserve?.on) return [];
+  const t = reserve?.transfer?.amount ? reserve.transfer : null;
+  return pays.flatMap((p) => {
+    const date = t ? transferDate(p, t) : p;
+    const extra = extraOn(date, reserve?.extra) ? reserve!.extra!.amount : 0;
+    const amount = (t ? t.amount : 0) + extra;
+    if (!(amount > 0) || date < today) return [];
+    return [{ layer: 'counted' as const, bucket: 'kept' as const, start: monthsFrom(today, date), end: Infinity, lump: -amount, monthly: 0, done: false }];
+  });
 }
 
 const zero = (): Point => ({ kept: 0, tax: 0, put: 0, growth: 0, total: 0 });

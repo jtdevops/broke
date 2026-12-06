@@ -11,7 +11,7 @@ import { getUser } from "@/lib/data";
 import { money, money0, plural } from "@/lib/format";
 
 type Holding = { id: string; name: string | null; ticker: string | null; type: string | null; quantity: number | null; value: number | null; cost_basis: number | null };
-type Account = { id: string; name: string; official_name?: string | null; custom_name: string | null; mask: string | null; type: string; subtype: string | null; current_balance: number | null; currency: string | null; home: number | null; included: boolean; holdings: Holding[] };
+type Account = { id: string; name: string; official_name?: string | null; custom_name: string | null; mask: string | null; type: string; subtype: string | null; current_balance: number | null; currency: string | null; home: number | null; included: boolean; bill_cutoff_day?: number | null; holdings: Holding[] };
 type Item = {
   id: string;
   institution_name: string | null;
@@ -56,9 +56,9 @@ export default async function Accounts() {
   const [{ data }, { data: manual }] = await Promise.all([
     supabase
       .from("plaid_items")
-      .select("id, institution_name, institution_logo, institution_color, last_synced_at, status, error, provider, accounts(id, name, official_name, custom_name, mask, type, subtype, current_balance, currency, home:home_balance, included, holdings(id, name, ticker, type, quantity, value, cost_basis))")
+      .select("id, institution_name, institution_logo, institution_color, last_synced_at, status, error, provider, accounts(id, name, official_name, custom_name, mask, type, subtype, current_balance, currency, home:home_balance, included, bill_cutoff_day, holdings(id, name, ticker, type, quantity, value, cost_basis))")
       .order("created_at"),
-    supabase.from("accounts").select("id, name, custom_name, mask, type, subtype, current_balance:balance, currency, home:home_balance, included").eq("manual", true).eq("user_id", user!.id),
+    supabase.from("accounts").select("id, name, custom_name, mask, type, subtype, current_balance:balance, currency, home:home_balance, included, bill_cutoff_day").eq("manual", true).eq("user_id", user!.id),
   ]);
   const items = (data ?? []) as unknown as Item[];
   // How far back each bank's transactions go, so a short history doesn't read as a strange month.
@@ -124,7 +124,7 @@ export default async function Accounts() {
                     <div className="text-xs text-muted">{a.item.institution_name}{a.subtype ? ` · ${subtypeLabel(a.subtype)}` : ""}</div>
                   </div>
                   <span className="tabular font-medium">{money(a.current_balance, a.currency)}</span>
-                  <AccountEdit id={a.id} name={a.custom_name || a.name} bankName={a.name} type={a.type} manual={a.item.id === "manual"} />
+                  <AccountEdit id={a.id} name={a.custom_name || a.name} bankName={a.name} type={a.type} manual={a.item.id === "manual"} billCutoffDay={a.bill_cutoff_day ?? null} />
                   <AccountToggle id={a.id} included={a.included} name={a.custom_name || a.name} />
                 </div>
                 {!!a.holdings?.length && (

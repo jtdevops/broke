@@ -1,12 +1,13 @@
 "use client";
 
-import { Ban, NotebookPen, Trash2, Wand2, X } from "lucide-react";
+import { Ban, NotebookPen, PiggyBank, Trash2, Wand2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
 import { CategoryIcon } from "@/components/Icons";
 import { Merchant } from "@/components/Merchant";
 import { Modal } from "@/components/Modal";
+import { SavingsMark } from "@/components/SavingsMark";
 import { categoryOptions, emptyRule, RuleDialog, type Draft } from "@/components/RuleForm";
 import { TagButton, TagChip, TagEditor } from "@/components/Tags";
 import { toast } from "@/components/Toast";
@@ -17,13 +18,14 @@ import { useMoney } from "@/components/Money";
 
 type Patch = Partial<Pick<Txn, "category_id" | "note" | "ignored" | "tags">> & { checked_at?: string };
 
-export function TxnRow({ t, cats, allTags = [], to }: { t: Txn; cats: Category[]; allTags?: string[]; to?: string }) {
-  const { dayLabel, dateLabel, signed } = useMoney();
+export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn; cats: Category[]; allTags?: string[]; to?: string; balance?: number; period?: number }) {
+  const { dayLabel, dateLabel, signed, money } = useMoney();
   const router = useRouter();
   const [ignored, setIgnored] = useState(t.ignored);
   const [noteOpen, setNoteOpen] = useState(!!t.note);
   const [catId, setCatId] = useState(t.category_id ?? "");
   const [sheet, setSheet] = useState(false);
+  const [savingOpen, setSavingOpen] = useState(false);
   const [rule, setRule] = useState<Draft | null>(null);
   const [tags, setTags] = useState(t.tags ?? []);
   const actions = useRef<HTMLTableCellElement>(null);
@@ -104,7 +106,7 @@ export function TxnRow({ t, cats, allTags = [], to }: { t: Txn; cats: Category[]
       onClick={(e) => narrow() && !(e.target as HTMLElement).closest("input,button,select") && setSheet(true)}
       className={`row-hover border-b border-line last:border-0 ${ignored ? "text-muted" : ""}`}
     >
-      <td className="pl-4 @2xl:pl-6 pr-2 py-3 tabular">{dateLabel(t.date, { month: "numeric", day: "numeric" })}</td>
+      <td className="pl-4 @2xl:pl-6 pr-2 py-3 tabular whitespace-nowrap">{dateLabel(t.date, { month: "numeric", day: "numeric" })}</td>
       <td className="px-2 py-3">
         <div className="flex items-center gap-3">
           <Merchant name={name} logo={t.logo_url} color={cat?.color} icon={cat?.icon} />
@@ -137,11 +139,13 @@ export function TxnRow({ t, cats, allTags = [], to }: { t: Txn; cats: Category[]
           searchable
           footer={ruleLink}
         /> : <span className="inline-flex items-center gap-2.5"><CategoryIcon icon={cat?.icon} color={cat?.color} size={30} />{label(catId)}</span>}
+        {savingOpen && <SavingsMark name={name} amount={t.amount} onClose={() => setSavingOpen(false)} onDone={() => { setSavingOpen(false); if (!tags.includes("Savings")) saveTags([...tags, "Savings"]); }} />}
         {rule && <RuleDialog initial={rule} cats={cats} allTags={allTags} onClose={() => setRule(null)} onDone={(msg) => { setRule(null); toast(msg); router.refresh(); }} />}
       </td>
       <td ref={actions} className="px-2 py-3 hidden @2xl:table-cell">
         {mine && <div className="flex gap-1 text-muted">
           <TagButton tags={tags} all={allTags} label={`Tags for ${name}`} onSave={saveTags} />
+          <button title="Mark as savings" aria-label={`Mark ${name} as savings`} onClick={() => setSavingOpen(true)} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink"><PiggyBank size={17} /></button>
           <button title="Add a note" aria-label={`Add a note to ${name}`} onClick={() => setNoteOpen(true)} className={`p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink ${t.note ? "text-ink" : ""}`}><NotebookPen size={17} /></button>
           <button
             title={ignored ? "Count in totals again" : "Hide from totals"}
@@ -155,10 +159,20 @@ export function TxnRow({ t, cats, allTags = [], to }: { t: Txn; cats: Category[]
           {t.manual && <button title="Delete" aria-label={`Delete ${name}`} onClick={remove} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-bad"><Trash2 size={17} /></button>}
         </div>}
       </td>
-      <td className={`pl-2 pr-4 @2xl:pr-6 py-3 text-right tabular font-medium whitespace-nowrap ${t.amount < 0 ? "text-good" : ""} ${ignored ? "line-through text-muted" : ""}`}>
+      <td className={`pl-2 ${balance == null && period == null ? "pr-4 @2xl:pr-6" : "pr-2"} py-3 text-right tabular font-medium whitespace-nowrap ${t.amount < 0 ? "text-good" : ""} ${ignored ? "line-through text-muted" : ""}`}>
         {signed(t.amount, t.currency)}
         {sheet && renderSheet()}
       </td>
+      {balance != null && (
+        <td className={`pl-2 ${period == null ? "pr-4 @2xl:pr-6" : "pr-2"} py-3 text-right tabular text-muted whitespace-nowrap hidden @md:table-cell`}>
+          {money(balance, t.currency)}
+        </td>
+      )}
+      {period != null && (
+        <td className="pl-2 pr-4 @2xl:pr-6 py-3 text-right tabular text-muted whitespace-nowrap hidden @md:table-cell" title="Period-to-date (resets on bill cut-off)">
+          {money(period, t.currency)}
+        </td>
+      )}
     </tr>
   );
 

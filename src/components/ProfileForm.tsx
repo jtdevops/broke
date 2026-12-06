@@ -11,6 +11,16 @@ import { BANDS } from "@/lib/credit";
 import { useMoney } from "@/components/Money";
 import { createClient, updateMeta } from "@/utils/supabase/client";
 import { profileFields, validGoalPlan, type GoalPlan } from "@/lib/advice";
+import { extraEnded, type Extra, type Reserve, type Transfer } from "@/lib/insights";
+
+// When the savings transfer leaves, and the weekdays it can land on (0 = Sunday).
+const TIMINGS = [
+  { value: "payday", label: "On payday" },
+  { value: "days", label: "A set number of days after payday" },
+  { value: "weekday", label: "A weekday after payday" },
+];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((label, i) => ({ value: String(i), label }));
+
 
 export type Profile = {
   country?: string; currency?: string; // ISO codes; no country = US (countryOf)
@@ -21,6 +31,7 @@ export type Profile = {
   alsoBanksIn?: string[]; // countries besides their own: only "NZ" changes anything today (wantsAkahu)
   credit?: string; creditAsOf?: string; // a credit.ts Band and a "YYYY-MM" month
   pay?: { amount: number; every: string }; // take-home pay per check; every: a Plaid frequency (WEEKLY ... MONTHLY)
+  reserve?: Reserve; // savings set aside outside the app, reserved in safe to spend
   onboarding?: string; // the first-run step to resume at (Onboarding.tsx); absent or "done" = finished
 };
 
@@ -47,6 +58,17 @@ export function ProfileForm({ initial }: { initial: Profile }) {
     setP({ ...p, [k]: v });
     setSaved(false);
   };
+
+  // Savings set aside outside the app: a transfer each pay, and an extra that runs until the reset.
+  const setReserve = (patch: Partial<Reserve>) => { setP({ ...p, reserve: { ...p.reserve, ...patch } }); setSaved(false); };
+  const transfer: Transfer = p.reserve?.transfer ?? { amount: 0, timing: 'payday' };
+  const today = new Date().toISOString().slice(0, 10);
+  const extra: Extra = p.reserve?.extra ?? { amount: 0, enabled: false };
+  // Resets to 0 at the Jan 1 after it started; then it is off until the user turns it on again.
+  const ended = extraEnded(extra, today);
+  const extraActive = !!extra.enabled && !!extra.from && !ended;
+  const reserveOn = !!p.reserve?.on; // opt-in, like envelopes: off by default
+  const resetOf = (from: string) => `${Number(from.slice(0, 4)) + 1}-01-01`;
 
   // Only whole targets are saved, and only for goals still picked.
   async function save() {
@@ -120,6 +142,46 @@ export function ProfileForm({ initial }: { initial: Profile }) {
         <Field label="Goals">
           <GoalPicker goals={p.goals ?? []} plans={p.goalPlans ?? []} onChange={(goals, goalPlans) => { setP({ ...p, goals, goalPlans: goalPlans as GoalPlan[] }); setSaved(false); }} />
         </Field>
+
+        <Field label='Savings set aside outside the app (optional)'>
+          <div className='flex flex-wrap items-center justify-between gap-3'>
+            <p className='text-sm text-muted'>Money that leaves your account for savings. Off until you turn it on. Safe to spend and projections only change while it is on.</p>
+            <button type='button' role='switch' aria-checked={!!p.reserve?.on} aria-label='Savings set aside' onClick={() => setReserve({ on: !p.reserve?.on })} className='btn shrink-0'>
+              {p.reserve?.on ? 'On' : 'Off'}
+            </button>
+          </div>
+        </Field>
+
+        {reserveOn && (
+          <>
+            <Field label='Savings transfer each pay'>
+              <div className='grid gap-3 @2xl:grid-cols-2'>
+                <input type='number' min='0' value={transfer.amount || ''} onChange={(e) => setReserve({ transfer: { ...transfer, amount: Number(e.target.value) || 0 } })} aria-label='Savings transfer amount' placeholder='Amount, e.g. 1000' className='select' />
+                <Dropdown label='When it leaves' value={transfer.timing} options={TIMINGS} onChange={(v) => setReserve({ transfer: { ...transfer, timing: v as Transfer['timing'] } })} placeholder='Choose one' />
+                {transfer.timing === 'days' && (
+                  <input type='number' min='0' value={transfer.days ?? ''} onChange={(e) => setReserve({ transfer: { ...transfer, days: Number(e.target.value) || 0 } })} aria-label='Days after payday' placeholder='Days after payday' className='select' />
+                )}
+                {transfer.timing === 'weekday' && (
+                  <Dropdown label='Weekday' value={transfer.weekday == null ? '' : String(transfer.weekday)} options={WEEKDAYS} onChange={(v) => setReserve({ transfer: { ...transfer, weekday: Number(v) } })} placeholder='Choose a day' />
+                )}
+              </div>
+            </Field>
+
+            <Field label='Extra set aside each pay (optional)'>
+              <div className='grid gap-3 @2xl:grid-cols-2'>
+                <input type='number' min='0' value={extra.amount || ''} onChange={(e) => setReserve({ extra: { ...extra, amount: Number(e.target.value) || 0 } })} aria-label='Extra amount each pay' placeholder='Amount each pay' className='select' />
+                <input type='date' value={extra.from ?? ''} onChange={(e) => setReserve({ extra: { ...extra, from: e.target.value || null } })} aria-label='Extra starts' className='select' />
+                <input type='date' value={extra.until ?? ''} min={extra.from ?? undefined} onChange={(e) => setReserve({ extra: { ...extra, until: e.target.value || null } })} aria-label='Extra stops' title='Last day it is set aside (empty = Jan 1 reset)' className='select' />
+              </div>
+              <label className='flex items-center gap-2.5 text-sm cursor-pointer'>
+                <input type='checkbox' checked={extraActive} onChange={(e) => setReserve({ extra: { ...extra, enabled: e.target.checked, from: e.target.checked ? today : extra.from } })} className='size-4 shrink-0 accent-[var(--color-ink)]' />
+                Set aside on each pay
+              </label>
+              <p className='text-xs text-muted'>{extraActive ? `On until ${extra.until || resetOf(extra.from!)}, then it turns off.` : ended ? 'Reset to 0 on Jan 1. Turn it on again to set aside for the new year.' : 'Off. Turn on to set aside each pay.'}</p>
+        </Field>
+        </>
+        )}
+
 
         <Field label="Anything else (optional)">
           <textarea

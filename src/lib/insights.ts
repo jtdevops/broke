@@ -60,9 +60,55 @@ export function toldMonthly(pay?: { amount?: number; every?: string } | null) {
 // Regular income that isn't interest or dividends.
 export const isPaycheck = (s: Stream) => s.is_income && s.frequency in PER_YEAR && !/interest|intrst|dividend/i.test(s.merchant_name);
 
-// Cash minus the bills due before the next paycheck (or the next 14 days when no paycheck is found).
+// Savings moved out of the account on each pay, outside the app. timing says when it leaves: on payday, a number of
+// days after payday, or on the first given weekday (0 = Sunday) on or after payday.
+export type Transfer = { amount: number; timing: "payday" | "days" | "weekday"; days?: number; weekday?: number };
+// An extra amount set aside on each pay from `from` until the next reset (Jan 1 unless resetOn says otherwise, as MM-DD).
+// enabled must be true for it to count. It stops counting at the reset (Jan 1 unless resetOn says otherwise) and must be turned on again.
+export type Extra = { amount: number; enabled: boolean; from?: string | null; resetOn?: string | null; until?: string | null }; // until: a date it stops on, instead of the reset
+// The whole feature. Off (the default) means nothing below counts in safe to spend or projections.
+// on: nothing counts, in safe to spend or projections, until this is true. Off by default, like envelopes.
+export type Reserve = { on?: boolean; transfer?: Transfer | null; extra?: Extra | null };
+// What counts is the reserve when it is on, else nothing. The numbers stay saved when it is off.
+export const activeReserve = (r?: Reserve | null): Reserve => (r?.on ? r : {});
+// True once the extra's last day has passed (the stop date, or the reset): it stays off until the user turns it on again.
+export function extraEnded(e: Extra | null | undefined, today: string) {
+  return !!e?.enabled && !!e.from && today > extraEnd(e);
+}
+
+const PAY_DAYS: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHLY: 15, MONTHLY: 30 };
+
+export function transferDate(payday: string, t: Transfer) {
+  if (t.timing === "days") return addDays(payday, Math.max(0, t.days ?? 0));
+  if (t.timing === "weekday" && t.weekday != null) {
+    let d = payday;
+    for (let i = 0; i < 7; i++) {
+      if (new Date(d + "T00:00:00Z").getUTCDay() === t.weekday) return d;
+      d = addDays(d, 1);
+    }
+  }
+  return payday;
+}
+
+// The first reset date after from, e.g. 2027-01-01 for a from of 2026-12-20.
+export function resetAfter(from: string, resetOn = "01-01") {
+  const same = `${from.slice(0, 4)}-${resetOn}`;
+  return same > from ? same : `${Number(from.slice(0, 4)) + 1}-${resetOn}`;
+}
+// The last day the extra counts: the chosen `until` date when there is one, else the day before the reset.
+export function extraEnd(e: Extra) {
+  return e.until || addDays(resetAfter(e.from!, e.resetOn || "01-01"), -1);
+}
+export function extraOn(date: string, e?: Extra | null) {
+  if (!e?.enabled || !e.from || !(e.amount > 0)) return false;
+  return date >= e.from && date <= extraEnd(e);
+}
+
+// Cash minus the bills due before the next paycheck (or the next 14 days when no paycheck is found), and minus the
+// savings transfers that leave in that window. One transfer per pay. The pay before counts only if its transfer has
+// not gone out yet; the next pay's transfer closes the window.
 // ponytail: each bill counts once, so a weekly bill due twice in the window is undercounted.
-export function safeToSpend(accts: Acct[], streams: Stream[], today: string) {
+export function safeToSpend(accts: Acct[], streams: Stream[], today: string, reserve: Reserve = {}) {
   const cash = cashBalance(accts);
   const next = streams.filter((s) => isPaycheck(s) && s.next_date && s.next_date >= today).map((s) => s.next_date!).sort()[0];
   const payday = next ?? addDays(today, 14);
@@ -70,8 +116,22 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string) {
     .filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday)
     .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: Number(s.average_amount) }))
     .sort((a, b) => a.date.localeCompare(b.date));
-  const due = sum(bills.map((b) => b.amount));
-  return { cash, current: cashCurrent(accts), ...cashWords(accts), payday, paydayGuessed: !next, bills, due, safe: cash - due };
+  const freq = streams.find((s) => isPaycheck(s) && s.next_date === next)?.frequency;
+  const gap = next && freq ? PAY_DAYS[freq] : undefined;
+  const on = reserve.on === true;
+  const t = on && reserve.transfer?.amount ? reserve.transfer : null;
+  const transfers: { name: string; date: string; amount: number }[] = [];
+  [gap ? addDays(payday, -gap) : null, payday].forEach((p, i) => {
+    if (!p) return;
+    const date = t ? transferDate(p, t) : p;
+    if (i === 0 && date < today) return;
+    const extra = on && extraOn(date, reserve.extra) ? reserve.extra!.amount : 0;
+    const amount = (t ? t.amount : 0) + extra;
+    if (amount > 0) transfers.push({ name: t && extra ? "Savings transfer and extra" : t ? "Savings transfer" : "Extra savings", date, amount });
+  });
+  const all = [...bills, ...transfers].sort((a, b) => a.date.localeCompare(b.date));
+  const due = sum(all.map((b) => b.amount));
+  return { cash, current: cashCurrent(accts), ...cashWords(accts), payday, paydayGuessed: !next, bills: all, due, safe: cash - due, transfers };
 }
 
 // Bills still due from today to the last day of the month. A weekly or every-two-weeks bill counts each time it lands.

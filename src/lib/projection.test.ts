@@ -1,7 +1,7 @@
 // Run: node src/lib/projection.test.ts
 import assert from "node:assert/strict";
 import { deterministicMoves, type Facts } from "./plan.ts";
-import { at, flows, laterOf, project, type PMove } from "./projection.ts";
+import { at, flows, laterOf, payDates, project, reserveFlows, type PMove } from "./projection.ts";
 
 const today = "2026-10-23";
 const mv = (m: Partial<PMove>): PMove => ({ ref: "other", kind: "cancel", section: "bills", once: false, gate: null, yearly_impact: 0, status: "todo", done_at: null, ...m });
@@ -82,4 +82,23 @@ assert.equal(spare.delay, 9);
 // Nothing above it to finish: no delay.
 assert.equal(laterOf({ ...facts, interest90: 0, debts: [], budget: { ...facts.budget!, cash: 5000 } }, plan).delay, 0);
 
+// Savings transfers come out of kept money on each pay: $1,000 on each biweekly pay from Oct 30, within 2 months.
+const pays = payDates('2026-10-30', 14, today, 2);
+assert.deepEqual(pays, ['2026-10-30', '2026-11-13', '2026-11-27', '2026-12-11']);
+const sets = project(reserveFlows({ on: true, transfer: { amount: 1000, timing: 'payday' } }, pays, today), { months: 3, growth: 0 });
+near(at(sets, 0).kept, -1000);
+near(at(sets, 1).kept, -3000);
+near(at(sets, 2).kept, -4000);
+// The extra set aside stops at year end: a biweekly pay on Dec 18 is counted, Jan 1 onward is not. Off counts nothing.
+const yearEnd = project(reserveFlows({ on: true, extra: { amount: 500, enabled: true, from: '2026-10-01' } }, payDates('2026-12-18', 14, today, 4), today), { months: 5, growth: 0 });
+near(at(yearEnd, 5).kept, -500, 0);
+const off = project(reserveFlows({ on: true, extra: { amount: 500, enabled: false, from: '2026-10-01' } }, payDates('2026-12-18', 14, today, 4), today), { months: 5, growth: 0 });
+near(at(off, 5).kept, 0, 0);
+// The extra stops at the Jan 1 reset: Dec 18 counts, the Jan 1 and Jan 15 pays get nothing. Off means nothing at all.
+const yearPays = payDates('2026-12-18', 14, today, 3);
+assert.deepEqual(yearPays, ['2026-12-18', '2027-01-01', '2027-01-15']);
+const extraSet = project(reserveFlows({ on: true, extra: { amount: 500, enabled: true, from: '2026-12-01' } }, yearPays, today), { months: 3, growth: 0 });
+near(at(extraSet, 2).kept, -500);
+near(at(extraSet, 3).kept, -500);
+assert.equal(reserveFlows({ on: true, extra: { amount: 500, enabled: false, from: '2026-12-01' } }, yearPays, today).length, 0);
 console.log("projection ok");

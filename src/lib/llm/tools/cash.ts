@@ -14,11 +14,11 @@ export function cashTools(supabase: SupabaseClient, profile?: Record<string, unk
   return [
     tool({
       name: "safe_to_spend",
-      description: "Cash in included checking and savings minus recurring bills due before the next paycheck (or the next 14 days if no paycheck is found). Lists the bills it subtracted.",
+      description: "Cash in included checking and savings minus recurring bills due before the next paycheck (or the next 14 days if no paycheck is found). Lists the bills and savings transfers it subtracted.",
       schema: z.object({}),
       run: async () => {
         const { safe: s } = await load();
-        return JSON.stringify({ safe_to_spend: r2(s.safe), cash: r2(s.cash), next_payday: s.payday, payday_guessed: s.paydayGuessed, bills_due: r2(s.due), bills: s.bills });
+        return JSON.stringify({ safe_to_spend: r2(s.safe), cash: r2(s.cash), next_payday: s.payday, payday_guessed: s.paydayGuessed, bills_due: r2(s.due), bills: s.bills, savings_transfers: s.transfers });
       },
     }),
     tool({

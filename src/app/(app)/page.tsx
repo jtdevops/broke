@@ -14,6 +14,7 @@ import { WeekCard } from "@/components/WeekCard";
 import { categories, getUser, moneyByMonth, today, TXN_SELECT, withAccountNames, type Txn } from "@/lib/data";
 import { dateLabel, money0, monthStart, ymd } from "@/lib/format";
 import { deterministicMoves, ladder } from "@/lib/plan";
+import { myCashInsights } from "@/lib/cash";
 import { myPlanFacts } from "@/lib/plan-facts";
 import { payGuess } from "@/lib/pay";
 import { moneyPicture } from "@/lib/steps";
@@ -40,6 +41,32 @@ async function PayCheck({ uid, today, notPay }: { uid: string; today: string; no
   if (!income) return null;
   const filedAs = rows.find((r) => name(r) === pay.name)?.category?.label ?? "something else";
   return <PayFound pay={pay} filedAs={filedAs} incomeId={income.id as string} notPay={notPay} />;
+}
+
+// Until next pay: the check the Excel sheet did. Cash, minus the bills and savings moved out before the next pay. Shown only when the savings reserve is on.
+async function UntilNextPay({ profile }: { profile: Record<string, unknown> }) {
+  if (!(profile.reserve as { on?: boolean } | undefined)?.on) return null;
+  const { safe: s } = await myCashInsights();
+  return (
+    <section className="card p-5 space-y-3">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm text-muted">Until {dateLabel(s.payday, { month: "short", day: "numeric" })}</span>
+      </div>
+      <p className="text-2xl font-semibold tabular tracking-[-0.02em]">{money0(s.safe)}</p>
+      <p className="text-sm text-muted">{money0(s.cash)} in your {s.where}, minus what goes out before then.</p>
+      {s.bills.length > 0 && (
+        <ul className="space-y-2 text-sm">
+          {s.bills.map((b) => (
+            <li key={`${b.date}-${b.name}`} className="flex items-center gap-3">
+              <span className="flex-1 min-w-0 truncate">{b.name}</span>
+              <span className="text-muted shrink-0">{dateLabel(b.date, { month: "short", day: "numeric" })}</span>
+              <span className="tabular shrink-0 w-16 text-right">{money0(b.amount)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 // One line pointing at the plan, or the one question broke needs answered. Streams in: the plan facts are the slow part.
@@ -113,6 +140,7 @@ export default async function Dashboard() {
 
       <Suspense fallback={null}><PayCheck uid={uid} today={day} notPay={(user?.user_metadata?.not_pay as string[] | undefined) ?? []} /></Suspense>
       <Suspense fallback={null}><NextStep profile={profile ?? {}} /></Suspense>
+      <Suspense fallback={null}><UntilNextPay profile={profile ?? {}} /></Suspense>
       <Suspense fallback={null}><HomeCheck checks={checks} /></Suspense>
       <WeekCard />
 

@@ -4,12 +4,12 @@ import { cache } from "react";
 import { getUser, moneyByMonth, sumOf, typicalMonthly, today as userToday } from "@/lib/data";
 import { todayIn, ymd } from "@/lib/format";
 import { isContribution } from "@/lib/invest";
-import { addDays, idleCash, matchCheck, safeToSpend, type Acct, type Stream } from "@/lib/insights";
+import { activeReserve, addDays, idleCash, matchCheck, safeToSpend, type Acct, type Reserve, type Stream } from "@/lib/insights";
 
 // Loads what the cash insights need and runs the math. Shared by the pages and the AI tools.
 // Own accounts, streams and transactions only: a partner's shared accounts are not the viewer's cash.
 // The AI tools may leave out userId (looked up) and today (New York date when there is no request cookie).
-export async function cashInsights(supabase: SupabaseClient, profile?: { match?: string; income?: string }, opts: { userId?: string; today?: string } = {}) {
+export async function cashInsights(supabase: SupabaseClient, profile?: { match?: string; income?: string; reserve?: Reserve }, opts: { userId?: string; today?: string } = {}) {
   const today = opts.today ?? todayIn();
   const uid = opts.userId ?? (await supabase.auth.getUser()).data.user?.id;
   if (!uid) throw new Error("Not signed in");
@@ -42,7 +42,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   return {
     today,
     monthlySpend,
-    safe: safeToSpend(a, s, today),
+    safe: safeToSpend(a, s, today, activeReserve(profile?.reserve)),
     idle: idleCash(a, monthlySpend),
     typicalIncome: typical?.income ?? null,
     typical, // income and spend of a typical month (typicalMonth), null until there's enough history

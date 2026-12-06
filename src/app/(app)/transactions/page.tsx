@@ -6,6 +6,7 @@ import { CategoryCheck, type Checks } from "@/components/CategoryCheck";
 import { AddTransaction } from "@/components/ManualTxn";
 import { TxnRow } from "@/components/TxnRow";
 import { pairTransfers } from "@/lib/transfers";
+import { periodBalances, runningBalances } from "@/lib/running-balance";
 import { countryOf } from "@/lib/countries";
 import { accountName, allTags, categories, getUser, today, TXN_SELECT, withAccountNames, type Txn } from "@/lib/data";
 import { money, plural, ymd } from "@/lib/format";
@@ -43,7 +44,16 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   if (since) query = query.gte("date", since);
   if (to) query = query.lte("date", to);
 
-  const [{ data, count, error }, cats, { data: accounts, error: acctError }, tags, totals, checks] = await Promise.all([
+  // Running balance needs the account tip (public.balance) and every row on that account, newest first —
+  // not just the filtered page — so a category or date filter still shows the right balance after each row.
+  const tipQuery = account
+    ? supabase.from("accounts").select("id, type, tip:balance, bill_cutoff_day").eq("id", account).maybeSingle<{ id: string; type: string | null; tip: number | null; bill_cutoff_day: number | null }>()
+    : Promise.resolve({ data: null, error: null });
+  const walkQuery = account
+    ? supabase.from("transactions").select("id, amount, date").eq("account_id", account).order("date", { ascending: false }).order("id").limit(MAX)
+    : Promise.resolve({ data: null, error: null });
+
+  const [{ data, count, error }, cats, { data: accounts, error: acctError }, tags, totals, checks, tipRow, walkRows] = await Promise.all([
     query,
     categories(),
     supabase.from("accounts").select("id, name, custom_name, mask, owner_label, manual").order("name"),
@@ -52,10 +62,19 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
     supabase.rpc("txn_totals", { q: q ?? null, cat: category ?? null, acct: account ?? null, tag: tag ?? null, start_date: since ?? null, end_date: to ?? null }).single<{ money_out: number; money_in: number }>(),
     // "Is this right?" rows at the top, own rows from the last 90 days (lib/unsure.ts).
     fetchChecks(supabase, user!.id, ymd(now)),
+    tipQuery,
+    walkQuery,
   ]);
-  if (error || acctError || totals.error) throw new Error((error ?? acctError ?? totals.error)!.message);
+  if (error || acctError || totals.error || tipRow.error || walkRows.error) throw new Error((error ?? acctError ?? totals.error ?? tipRow.error ?? walkRows.error)!.message);
   const txns = withAccountNames((data ?? []) as unknown as Txn[]);
   const pairs = pairTransfers(txns); // a card payment shows once, on the account it left
+  const balances = tipRow.data && walkRows.data
+    ? runningBalances(Number(tipRow.data.tip ?? 0), walkRows.data as { id: string; amount: number }[], tipRow.data.type)
+    : null;
+  const cutoff = tipRow.data?.bill_cutoff_day ?? null;
+  const periods = tipRow.data && walkRows.data && cutoff != null && cutoff >= 1 && cutoff <= 31
+    ? periodBalances(walkRows.data as { id: string; amount: number; date: string }[], cutoff)
+    : null;
   const out = Number(totals.data?.money_out ?? 0);
   const inn = Number(totals.data?.money_in ?? 0);
   const shared = (accounts ?? []).some((a) => a.owner_label);
@@ -99,11 +118,15 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
               <th className="px-2 py-4 font-medium">Name</th>
               <th className="px-2 py-4 font-medium hidden @2xl:table-cell">Category</th>
               <th className="px-2 py-4 font-medium hidden @2xl:table-cell">Actions</th>
-              <th className="pl-2 pr-4 @2xl:pr-6 py-4 font-medium text-right">Amount</th>
+              <th className="pl-2 pr-2 py-4 font-medium text-right">Amount</th>
+              {balances && <th className={`pl-2 ${periods ? "pr-2" : "pr-4 @2xl:pr-6"} py-4 font-medium text-right hidden @md:table-cell`}>Balance</th>}
+              {periods && <th className="pl-2 pr-4 @2xl:pr-6 py-4 font-medium text-right hidden @md:table-cell" title="Period-to-date (resets on bill cut-off)">Period</th>}
             </tr>
           </thead>
           <tbody>
-            {txns.filter((t) => !pairs.hidden.has(t.id)).map((t) => <TxnRow key={t.id} t={t} cats={cats} allTags={tags} to={pairs.to.get(t.id)} />)}
+            {txns.filter((t) => !pairs.hidden.has(t.id)).map((t) => (
+              <TxnRow key={t.id} t={t} cats={cats} allTags={tags} to={pairs.to.get(t.id)} balance={balances?.get(t.id)} period={periods?.get(t.id)} />
+            ))}
           </tbody>
         </table>
         {!txns.length && (
