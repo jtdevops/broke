@@ -4,7 +4,9 @@ import { AskButton } from "@/components/Assistant";
 import { BillAdvice, billName, CARD_NOTE, loadBills } from "@/components/BillsOnCards";
 import { Merchant } from "@/components/Merchant";
 import { CancelActions } from "@/components/CancelActions";
+import { PaysCard } from "@/components/PaysCard";
 import { RecurringToggle } from "@/components/RecurringToggle";
+import { cardBillAmounts } from "@/lib/card-bills";
 import { SubscriptionAlerts } from "@/components/SubscriptionAlerts";
 import { allRows, getUser, today as userToday } from "@/lib/data";
 import { dayLabel, FREQ_LABEL, FREQ_PER_MONTH, money, plural, ymd } from "@/lib/format";
@@ -19,8 +21,12 @@ type Stream = {
   next_date: string | null;
   is_income: boolean;
   active: boolean;
+  pays_account_id: string | null;
   category: { key: string; label: string; color: string; icon: string } | null;
 };
+
+// A payment that looks like a card bill: the row offers the link. All recurring offers it on every bill.
+const CARDISH = /\b(card|mastercard|visa|amex|american express)\b/i;
 
 export default async function Recurring({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { tab } = await searchParams;
@@ -32,7 +38,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   // Own streams and charges only; a partner's shared recurring charges are not yours to pay or cancel.
   const { data, error } = await supabase
     .from("recurring")
-    .select("id, merchant_name, frequency, average_amount:home_average, last_date, next_date, is_income, active, category:categories(key, label, color, icon)")
+    .select("id, merchant_name, frequency, average_amount:home_average, last_date, next_date, is_income, active, pays_account_id, category:categories(key, label, color, icon)")
     .eq("user_id", uid)
     .neq("status", "TOMBSTONED")
     .order("next_date", { ascending: true, nullsFirst: false });
@@ -43,20 +49,25 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
     if (!count) return <EmptyBank title="See your subscriptions and bills" body="Link a bank and broke finds charges that repeat, what they cost a month and when each is due." />;
   }
   const since = ymd(new Date(now.getTime() - 400 * 864e5));
-  const [cardBills, logoRows, txns] = await Promise.all([
+  const [cardBills, logoRows, txns, cardRows, cardAmounts] = await Promise.all([
     loadBills(),
     streams.length
       ? allRows<{ merchant_name: string | null; logo_url: string }>((f, t) =>
           supabase.from("transactions").select("merchant_name, logo_url").eq("user_id", uid).in("merchant_name", [...new Set(streams.map((s) => s.merchant_name))]).not("logo_url", "is", null).order("id").range(f, t))
       : [],
     allRows<Charge>((f, t) => supabase.from("transactions").select("merchant_name, name, amount, date, plaid_category").eq("user_id", uid).gt("amount", 0).gte("date", since).order("id").range(f, t)),
+    supabase.from("accounts").select("id, name, custom_name, mask").eq("user_id", uid).eq("type", "credit").order("name"),
+    cardBillAmounts(supabase, uid, today),
   ]);
+  // The cards a payment can settle, named the way Accounts names them.
+  const cards = ((cardRows.data ?? []) as { id: string; name: string; custom_name: string | null; mask: string | null }[])
+    .map((c) => ({ id: c.id, name: c.custom_name || c.name }));
   const logos = new Map(logoRows.map((r) => [r.merchant_name, r.logo_url]));
   const alerts = subscriptionAlerts(streams, txns);
   const advice = new Map(cardBills.items.map((x) => [x.r.id, x]));
   const switchable = cardBills.items.filter((x) => x.gainMine >= 1);
   const cardGain = switchable.reduce((t, x) => t + x.gainMine, 0);
-  const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money };
+  const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, all };
 
   const visible = streams.filter((s) => (all ? true : s.active && !s.is_income && (!s.next_date || s.next_date >= today)));
   const isBill = (s: Stream) => s.category?.key === "RENT_AND_UTILITIES" || s.category?.key === "LOAN_PAYMENTS";
@@ -103,9 +114,13 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   );
 }
 
-type RowCtx = { logos: Map<string | null, string>; txns: Charge[]; state?: string; advice: Map<string, Parameters<typeof BillAdvice>[0]["item"]>; money: (n: number) => string };
+type RowCtx = {
+  logos: Map<string | null, string>; txns: Charge[]; state?: string; all: boolean;
+  advice: Map<string, Parameters<typeof BillAdvice>[0]["item"]>; money: (n: number) => string;
+  cards: { id: string; name: string }[]; bills: Map<string, number>; // a linked card payment's statement amount
+};
 
-function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money: money0 } }: { title: string; rows: Stream[]; empty: string; ctx: RowCtx }) {
+function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money: money0, cards, bills, all } }: { title: string; rows: Stream[]; empty: string; ctx: RowCtx }) {
   return (
     <div className="space-y-3">
       <div className="section-label px-1">{title}</div>
@@ -122,8 +137,14 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                 </div>
                 {advice.has(s.id) && <div className="mt-1"><BillAdvice item={advice.get(s.id)!} money={money0} /></div>}
               </div>
-              <span className={`tabular font-medium ${s.is_income ? "text-good" : ""}`}>{money(s.average_amount)}</span>
-              <div className="flex gap-2 justify-end basis-full @xl:basis-auto">
+              <span className={`tabular font-medium ${s.is_income ? "text-good" : ""}`}>
+                {money(bills.get(s.id) ?? s.average_amount)}
+                {bills.has(s.id) && <span className="block text-[11px] font-normal text-muted">this statement</span>}
+              </span>
+              <div className="flex flex-wrap gap-2 items-center justify-end basis-full @xl:basis-auto">
+                {!s.is_income && (!!s.pays_account_id || all || CARDISH.test(s.merchant_name)) && (
+                  <PaysCard id={s.id} value={s.pays_account_id} cards={cards} />
+                )}
                 {!s.is_income && <CancelActions stream={s} kind={negotiable(s.merchant_name, categoryOf(s, txns))} state={state} />}
                 <RecurringToggle id={s.id} active={s.active} />
               </div>

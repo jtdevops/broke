@@ -24,6 +24,17 @@ assert.equal(r.paydayGuessed, false);
 assert.deepEqual(r.bills.map((b) => b.name), ["Netflix", "Rent"]);
 assert.equal(r.safe, 23000 - 1815.49);
 
+// A card payment linked to its own account uses the card's statement, not its average.
+const linked: Stream[] = [s("Acme Payroll", 2400, "2026-10-30", true, "BIWEEKLY"), { ...s("PC Mastercard", 5851.05, "2026-10-26"), bill: 2892.04 }];
+r = safeToSpend(accts, linked, "2026-10-22");
+assert.equal(r.bills[0].name, "PC Mastercard");
+assert.equal(r.bills[0].amount, 2892.04);
+assert.equal(r.safe, 23000 - 2892.04);
+assert.equal(billsDueThisMonth(linked, "2026-10-22")[0].amount, 2892.04);
+// Not worked out yet (the statement is still open): the average, as before.
+r = safeToSpend(accts, [linked[0], { ...linked[1], bill: null }], "2026-10-22");
+assert.equal(r.bills[0].amount, 5851.05);
+
 // No paycheck: 14-day window, interest isn't a payday.
 r = safeToSpend(accts, streams.slice(1), "2026-10-22");
 assert.equal(r.payday, "2026-11-05");

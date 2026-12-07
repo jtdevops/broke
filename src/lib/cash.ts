@@ -5,6 +5,7 @@ import { getUser, moneyByMonth, sumOf, typicalMonthly, today as userToday } from
 import { todayIn, ymd } from "@/lib/format";
 import { isContribution } from "@/lib/invest";
 import { activeReserve, addDays, idleCash, matchCheck, safeToSpend, type Acct, type Reserve, type Stream } from "@/lib/insights";
+import { cardBillAmounts } from "@/lib/card-bills";
 
 // Loads what the cash insights need and runs the math. Shared by the pages and the AI tools.
 // Own accounts, streams and transactions only: a partner's shared accounts are not the viewer's cash.
@@ -14,15 +15,17 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const uid = opts.userId ?? (await supabase.auth.getUser()).data.user?.id;
   if (!uid) throw new Error("Not signed in");
   const start = addDays(today, -90);
-  const [{ data: accts }, { data: streams }, rows, { data: first }, typical] = await Promise.all([
+  const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
-    supabase.from("recurring").select("merchant_name, frequency, average_amount:home_average, next_date, is_income").eq("active", true).eq("user_id", uid),
+    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, is_income").eq("active", true).eq("user_id", uid),
     moneyByMonth(supabase, start),
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
+    cardBillAmounts(supabase, uid, today),
   ]);
   const a = toHome((accts ?? []) as (Acct & { id: string; bank_balance: number | null })[]);
-  const s = (streams ?? []) as Stream[];
+  // A linked card payment carries its own statement amount, so safe to spend and the month's bills use it.
+  const s = ((streams ?? []) as Stream[]).map((x) => ({ ...x, bill: bills.get(x.id ?? "") ?? null }));
 
   // Average monthly spend over the history we have, up to 90 days.
   const oldest = first?.[0]?.date ?? today;

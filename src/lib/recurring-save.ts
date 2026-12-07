@@ -14,11 +14,12 @@ type Stream = { id: string; plaid_stream_id: string; merchant_name: string; is_i
 export async function saveFoundRecurring(userId: string, today = new Date().toISOString().slice(0, 10)) {
   const db = createAdminClient();
   const since = new Date(Date.parse(today) - 400 * 864e5).toISOString().slice(0, 10);
-  const [txns, { data: streams }, { data: cats }] = await Promise.all([
+  const [txns, { data: streams }, { data: cats }, { data: accts }] = await Promise.all([
     allRows<Txn>((f, t) => db.from("transactions").select("name, merchant_name, amount, date, account_id, category:categories(key, id)")
       .eq("user_id", userId).eq("ignored", false).gte("date", since).order("id").range(f, t)),
     db.from("recurring").select("id, plaid_stream_id, merchant_name, is_income, frequency, next_date, status").eq("user_id", userId),
     db.from("categories").select("id, key").is("user_id", null),
+    db.from("accounts").select("id, type").eq("user_id", userId),
   ]);
   const all = (streams ?? []) as Stream[];
   const bank = all.filter((s) => !s.plaid_stream_id.startsWith(OURS));
@@ -36,8 +37,12 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
   const lastAccount = new Map<string, string>();
   for (const t of [...txns].sort((a, b) => a.date.localeCompare(b.date))) lastAccount.set(keyOf(t.amount < 0, t.merchant_name || t.name), t.account_id);
   const catId = new Map((cats ?? []).map((c) => [c.key as string, c.id as string]));
+  const typeOf = new Map((accts ?? []).map((a) => [a.id as string, a.type as string]));
   const found = findRecurring(txns.map((t) => ({ name: t.merchant_name || t.name, date: t.date, amount: Number(t.amount), category: t.category?.key ?? null })), today)
-    .filter((f) => !covered.has(f.key));
+    .filter((f) => !covered.has(f.key))
+    // Money in on a card is a payment from another account, not income. The paying stream is the one to keep,
+    // and counting the payment as pay would put the next payday on the card's due date.
+    .filter((f) => !(f.is_income && typeOf.get(lastAccount.get(f.key) ?? "") === "credit"));
 
   const seen = new Set<string>();
   for (const f of found) {

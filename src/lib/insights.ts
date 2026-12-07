@@ -2,7 +2,10 @@
 // No "@/" imports, so `node src/lib/insights.test.ts` runs it directly.
 
 export type Acct = { type: string; subtype: string | null; current_balance: number | null; available_balance: number | null; included: boolean };
-export type Stream = { merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean };
+// bill: the next payment worked out from a linked account (a card's own statement). Null or missing = use the average.
+export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null };
+// What a bill is expected to cost: the linked statement when broke worked one out, else the average.
+export const streamAmount = (s: Stream) => (s.bill != null ? s.bill : Number(s.average_amount));
 
 // Assumptions, not quotes. Rates move with the market.
 export const HYSA_APY = 0.04; // a typical high-yield savings rate
@@ -114,7 +117,7 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string, res
   const payday = next ?? addDays(today, 14);
   const bills = streams
     .filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday)
-    .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: Number(s.average_amount) }))
+    .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: streamAmount(s) }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const freq = streams.find((s) => isPaycheck(s) && s.next_date === next)?.frequency;
   const gap = next && freq ? PAY_DAYS[freq] : undefined;
@@ -140,7 +143,7 @@ export function billsDueThisMonth(streams: Stream[], today: string) {
   const end = today.slice(0, 8) + String(new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate()).padStart(2, "0");
   const out: { name: string; date: string; amount: number }[] = [];
   for (const s of streams.filter((s) => !s.is_income && s.next_date && s.next_date >= today))
-    for (let d = s.next_date!; d <= end; d = addDays(d, STEP_DAYS[s.frequency] ?? 99)) out.push({ name: s.merchant_name, date: d, amount: Number(s.average_amount) });
+    for (let d = s.next_date!; d <= end; d = addDays(d, STEP_DAYS[s.frequency] ?? 99)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -152,7 +155,7 @@ export function leftThisMonth(o: { income: number | null; spend: number | null; 
   if (!o.income || o.income <= 0) return null;
   const days = new Date(Date.UTC(+o.today.slice(0, 4), +o.today.slice(5, 7), 0)).getUTCDate();
   const due = sum(billsDueThisMonth(o.streams, o.today).map((b) => b.amount));
-  const monthlyBills = sum(o.streams.filter((s) => !s.is_income).map((s) => (Number(s.average_amount) * (PER_YEAR[s.frequency] ?? 12)) / 12));
+  const monthlyBills = sum(o.streams.filter((s) => !s.is_income).map((s) => (streamAmount(s) * (PER_YEAR[s.frequency] ?? 12)) / 12));
   const rest = (Math.max(0, (o.spend ?? 0) - monthlyBills) / days) * (days - +o.today.slice(8, 10));
   return { income: o.income, due, spent: o.spent, rest, left: o.income - due - o.spent - rest };
 }
