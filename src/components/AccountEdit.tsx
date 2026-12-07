@@ -21,20 +21,27 @@ const CUTOFF_DAYS = [
   ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
 ];
 
-// Rename an account, say what kind it is, or delete it. The kind decides where it counts: a credit card's balance is a
-// debt and its purchases are spending on the card. Linked accounts come back on the next sync, so only accounts you
-// added or imported can be deleted; a linked one is hidden instead, or its bank removed under Connections.
-// Optional bill_cutoff_day (1–31) shows a Period column on Activity that resets on that day each month.
-export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = null }: { id: string; name: string; bankName: string; type: string; manual: boolean; billCutoffDay?: number | null }) {
+// Rename an account, say what kind it is, which currency it is in, or delete it. The kind decides where it counts: a
+// credit card's balance is a debt and its purchases are spending on the card. Linked accounts come back on the next
+// sync, so only accounts you added or imported can be deleted; a linked one is hidden instead, or its bank removed
+// under Connections. Optional bill_cutoff_day (1–31) shows a Period column on Activity that resets on that day.
+// A currency of null means the home currency, which is what a feed sends when it gives no code.
+export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = null, currency = null, currencies = [], homeCurrency = "USD" }: {
+  id: string; name: string; bankName: string; type: string; manual: boolean;
+  billCutoffDay?: number | null; currency?: string | null; currencies?: string[]; homeCurrency?: string;
+}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState(name);
   const [kind, setKind] = useState(type);
   const [cutoff, setCutoff] = useState(billCutoffDay != null ? String(billCutoffDay) : "");
+  const [cur, setCur] = useState(currency ?? "");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState("");
   const close = () => { setOpen(false); setConfirm(false); setErr(""); };
+  // A currency with no rate yet still shows, so the account's own code is never silently dropped.
+  const codes = currency && !currencies.includes(currency) ? [...currencies, currency].sort() : currencies;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -45,10 +52,11 @@ export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = 
       bill_cutoff_day: day != null && day >= 1 && day <= 31 ? day : null,
     };
     if (kind !== type) patch.type_override = kind;
+    if (cur !== (currency ?? "")) patch.currency = cur || null;
     // RLS blocks with 0 rows, not an error.
     const { data, error } = await createClient().from("accounts").update(patch).eq("id", id).select("id");
     setBusy(false);
-    if (error || !data?.length) return setErr(/type_override|bill_cutoff/.test(error?.message ?? "") ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
+    if (error || !data?.length) return setErr(/type_override|bill_cutoff|currency/.test(error?.message ?? "") ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
     close();
     toast("Saved");
     router.refresh();
@@ -85,6 +93,13 @@ export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = 
               <Dropdown label="Kind of account" placeholder="Choose a kind" value={kind} onChange={setKind} options={KINDS} />
               <p className="text-xs text-muted">A credit card&apos;s balance counts as money you owe. A bank account&apos;s counts as money you have.</p>
             </div>
+            {!!codes.length && (
+              <div className="space-y-1.5">
+                <span className="block text-sm font-medium">Currency</span>
+                <Dropdown label="Currency" placeholder={`Home currency (${homeCurrency})`} value={cur} onChange={setCur} options={[{ value: "", label: `Home currency (${homeCurrency})` }, ...codes.map((c) => ({ value: c, label: c }))]} />
+                <p className="text-xs text-muted">What this account&apos;s money is in. Balances and transactions convert to your home currency at today&apos;s rate. A feed that sends no code leaves it as your home currency.</p>
+              </div>
+            )}
             <div className="space-y-1.5">
               <span className="block text-sm font-medium">Bill cut-off day</span>
               <Dropdown label="Bill cut-off day" placeholder="None" value={cutoff} onChange={setCutoff} options={CUTOFF_DAYS} />

@@ -53,13 +53,18 @@ const ago = (iso: string) => {
 export default async function Accounts() {
   const { supabase, user } = await getUser();
   // Manual accounts (from "Add transaction") have no Plaid item; balance (migration 0014) is the starting balance less what went out.
-  const [{ data }, { data: manual }] = await Promise.all([
+  const [{ data }, { data: manual }, { data: rates }, { data: home }] = await Promise.all([
     supabase
       .from("plaid_items")
       .select("id, institution_name, institution_logo, institution_color, last_synced_at, status, error, provider, accounts(id, name, official_name, custom_name, mask, type, subtype, current_balance, currency, home:home_balance, included, bill_cutoff_day, holdings(id, name, ticker, type, quantity, value, cost_basis))")
       .order("created_at"),
     supabase.from("accounts").select("id, name, custom_name, mask, type, subtype, current_balance:balance, currency, home:home_balance, included, bill_cutoff_day").eq("manual", true).eq("user_id", user!.id),
+    // The codes in the currency picker, from the rates broke already has, so a choice always has a rate.
+    supabase.from("exchange_rates").select("quote").eq("base", "EUR").gte("date", new Date(Date.now() - 10 * 864e5).toISOString().slice(0, 10)),
+    supabase.rpc("home_currency"),
   ]);
+  const currencies = [...new Set(((rates ?? []) as { quote: string }[]).map((r) => r.quote))].sort();
+  const homeCurrency = (home as string | null) ?? "USD";
   const items = (data ?? []) as unknown as Item[];
   // How far back each bank's transactions go, so a short history doesn't read as a strange month.
   const since = new Map(await Promise.all(items.map(async (i) => {
@@ -124,7 +129,7 @@ export default async function Accounts() {
                     <div className="text-xs text-muted">{a.item.institution_name}{a.subtype ? ` · ${subtypeLabel(a.subtype)}` : ""}</div>
                   </div>
                   <span className="tabular font-medium">{money(a.current_balance, a.currency)}</span>
-                  <AccountEdit id={a.id} name={a.custom_name || a.name} bankName={a.name} type={a.type} manual={a.item.id === "manual"} billCutoffDay={a.bill_cutoff_day ?? null} />
+                  <AccountEdit id={a.id} name={a.custom_name || a.name} bankName={a.name} type={a.type} manual={a.item.id === "manual"} billCutoffDay={a.bill_cutoff_day ?? null} currency={a.currency ?? null} currencies={currencies} homeCurrency={homeCurrency} />
                   <AccountToggle id={a.id} included={a.included} name={a.custom_name || a.name} />
                 </div>
                 {!!a.holdings?.length && (
