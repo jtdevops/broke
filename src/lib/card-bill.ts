@@ -46,6 +46,53 @@ export type Bill = {
   rows: number; closed: boolean; // closed = the statement has ended, so the amount is final
 };
 
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 864e5);
+
+// The cut-off day on or after `start`.
+function nextCutoff(start: string, cutoffDay: number) {
+  let y = Number(start.slice(0, 4));
+  let m = Number(start.slice(5, 7));
+  let end = cutoffOf(y, m, cutoffDay);
+  if (end < start) {
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+    end = cutoffOf(y, m, cutoffDay);
+  }
+  return end;
+}
+
+export type Projection = {
+  start: string; end: string;
+  so_far: number; // charges minus refunds up to today: what the card owes so far this cycle
+  projected: number | null; // those charges carried to the cut-off day at the pace so far. Null in the first days.
+  days_done: number; days: number;
+  closed: boolean;
+};
+
+/**
+ * The statement still open after the one a payment settles. Its charges are not final, so the amount is the money
+ * spent so far carried to the cut-off day at that pace. Null when that period has already closed.
+ */
+export function openBill(rows: Row[], o: { after: string; cutoffDay: number; today: string }): Projection | null {
+  if (!(o.cutoffDay >= 1 && o.cutoffDay <= 31)) return null;
+  const start = addDays(o.after, 1);
+  const end = nextCutoff(start, o.cutoffDay);
+  if (end < o.today) return null;
+  const upto = o.today < end ? o.today : end;
+  const inPeriod = rows.filter((r) => r.date >= start && r.date <= upto);
+  const charges = sum(inPeriod.filter((r) => r.amount > 0).map((r) => r.amount));
+  const refunds = sum(inPeriod.filter((r) => r.amount < 0 && !isPayment(r)).map((r) => r.amount));
+  const so_far = Math.max(0, charges + refunds);
+  const days = dayDiff(start, end) + 1;
+  const daysDone = Math.max(0, dayDiff(start, upto) + 1);
+  // Three days in is the earliest a pace means anything, and nothing spent yet is not a pace of zero.
+  const projected = daysDone >= 3 && so_far > 0 ? Math.round((so_far / daysDone) * days * 100) / 100 : null;
+  return { start, end, so_far, projected, days_done: daysDone, days, closed: o.today >= end };
+}
+
 export function cardBill(rows: Row[], o: { nextDate: string; cutoffDay: number; today: string }): Bill | null {
   const p = statementPeriod(o.nextDate, o.cutoffDay);
   if (!p) return null;

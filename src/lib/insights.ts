@@ -3,7 +3,7 @@
 
 export type Acct = { type: string; subtype: string | null; current_balance: number | null; available_balance: number | null; included: boolean };
 // bill: the next payment worked out from a linked account (a card's own statement). Null or missing = use the average.
-export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null };
+export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null; projected?: number | null; open_so_far?: number | null };
 // A charge on a credit card. It leaves the card, not the bank, and the card bill carries it later. Counting both
 // would take the same money out twice.
 export const onCredit = (s: Stream) => s.account_type === "credit";

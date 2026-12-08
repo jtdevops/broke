@@ -9,7 +9,7 @@ import { SavingsTransfers } from "@/components/SavingsTransfers";
 import { KeepStream } from "@/components/KeepStream";
 import { PaysCard } from "@/components/PaysCard";
 import { RecurringToggle } from "@/components/RecurringToggle";
-import { cardBillAmounts } from "@/lib/card-bills";
+import { cardBillAmounts, cardOpenAmounts, type Open } from "@/lib/card-bills";
 import { addDays } from "@/lib/insights";
 import { standingTransfers, type Acct as MoveAcct, type Txn as MoveTxn } from "@/lib/standing-transfers";
 import { SubscriptionAlerts } from "@/components/SubscriptionAlerts";
@@ -59,7 +59,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
     if (!count) return <EmptyBank title="See your subscriptions and bills" body="Link a bank and broke finds charges that repeat, what they cost a month and when each is due." />;
   }
   const since = ymd(new Date(now.getTime() - 400 * 864e5));
-  const [cardBills, logoRows, txns, cardRows, cardAmounts, acctsRows] = await Promise.all([
+  const [cardBills, logoRows, txns, cardRows, cardAmounts, opens, acctsRows] = await Promise.all([
     loadBills(),
     streams.length
       ? allRows<{ merchant_name: string | null; logo_url: string }>((f, t) =>
@@ -68,6 +68,8 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
     allRows<Charge>((f, t) => supabase.from("transactions").select("merchant_name, name, amount, date, plaid_category").eq("user_id", uid).gt("amount", 0).gte("date", since).order("id").range(f, t)),
     supabase.from("accounts").select("id, name, custom_name, mask").eq("user_id", uid).eq("type", "credit").order("name"),
     cardBillAmounts(supabase, uid, today),
+    // Charges so far in the statement that is still open: what the payment after next is building towards.
+    cardOpenAmounts(supabase, uid, today),
     supabase.from("accounts").select("id, name, custom_name, mask, type, subtype").eq("user_id", uid).eq("type", "depository").order("name"),
   ]);
   // The accounts a bill can be paid from, named the way Accounts names them.
@@ -81,7 +83,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   const advice = new Map(cardBills.items.map((x) => [x.r.id, x]));
   const switchable = cardBills.items.filter((x) => x.gainMine >= 1);
   const cardGain = switchable.reduce((t, x) => t + x.gainMine, 0);
-  const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, all, accounts: payFrom, today };
+  const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, opens, all, accounts: payFrom, today };
 
   const visible = live.filter((s) => (all ? true : s.active && !s.is_income && (!s.next_date || (s.next_date >= today && (!s.ends_on || s.next_date <= s.ends_on)))));
 
@@ -167,10 +169,11 @@ type RowCtx = {
   logos: Map<string | null, string>; txns: Charge[]; state?: string; all: boolean;
   advice: Map<string, Parameters<typeof BillAdvice>[0]["item"]>; money: (n: number) => string;
   cards: { id: string; name: string }[]; bills: Map<string, number>; // a linked card payment's statement amount
+  opens: Map<string, Open>; // charges so far in the statement still open, for the payment after next
   accounts: { id: string; name: string }[]; today: string; // for a bill you added yourself
 };
 
-function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money: money0, cards, bills, all, accounts, today } }: { title: string; rows: Stream[]; empty: string; ctx: RowCtx }) {
+function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money: money0, cards, bills, opens, all, accounts, today } }: { title: string; rows: Stream[]; empty: string; ctx: RowCtx }) {
   return (
     <div className="space-y-3">
       <div className="section-label px-1">{title}</div>
@@ -195,6 +198,9 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
               <span className={`tabular font-medium ${s.is_income ? "text-good" : ""}`}>
                 {money(bills.get(s.id) ?? s.average_amount)}
                 {bills.has(s.id) && <span className="block text-[11px] font-normal text-muted">this statement</span>}
+                {(opens.get(s.id)?.so_far ?? 0) >= 1 && (
+                  <span className="block text-[11px] font-normal text-muted">≈{money(opens.get(s.id)!.so_far)} so far this cycle</span>
+                )}
               </span>
               <div className="flex flex-wrap gap-2 items-center justify-end basis-full @xl:basis-auto">
                 {!s.is_income && (!!s.pays_account_id || all || CARDISH.test(s.merchant_name)) && (

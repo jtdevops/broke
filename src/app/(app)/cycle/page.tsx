@@ -49,7 +49,9 @@ export default async function Cycle() {
       // A charge on a card is not a bank outflow. The card bill carries it, and that one leaves the bank.
       if (s.account_type === "credit") continue;
       // The first payment is the statement amount when broke worked one out; later ones fall back to the average.
-      dates.forEach((date, i) => events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : Number(s.average_amount), kind: "bill" }));
+      // First: the closed statement, which is final. Then the open cycle at the pace so far; too early for a pace,
+      // the last statement is a far better guess than a trailing average the card has outgrown.
+      dates.forEach((date, i) => events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: "bill" }));
     }
   }
 

@@ -1,6 +1,6 @@
 // Run: node src/lib/card-bill.test.ts
 import assert from "node:assert/strict";
-import { cardBill, isPayment, statementPeriod } from "./card-bill.ts";
+import { cardBill, isPayment, openBill, statementPeriod } from "./card-bill.ts";
 
 // Cut-off 5, payment on the 23rd: the statement that closed on the 5th of the same month.
 assert.deepEqual(statementPeriod("2026-12-23", 5), { start: "2026-11-06", end: "2026-12-05" });
@@ -49,3 +49,26 @@ assert.equal(isPayment({ date: "2026-11-23", amount: -500, name: "Payment CIBC" 
 assert.equal(isPayment({ date: "2026-11-23", amount: -500, name: "REFUND" }), false);
 assert.equal(isPayment({ date: "2026-11-23", amount: 500, name: "PAYMENT" }), false);
 console.log("isPayment ok");
+
+// The statement still open after the one a payment settles: 6 Dec to 5 Jan, with 400 spent by 16 Dec.
+const openRows = [
+  { date: "2026-12-06", amount: 300, name: "SHOP" },
+  { date: "2026-12-16", amount: 100, name: "SHOP" },
+  { date: "2026-12-16", amount: -50, name: "SHOP REFUND" },
+];
+const open = openBill(openRows, { after: "2026-12-05", cutoffDay: 5, today: "2026-12-16" });
+assert.equal(open?.start, "2026-12-06");
+assert.equal(open?.end, "2027-01-05");
+assert.equal(open?.days, 31);
+assert.equal(open?.days_done, 11);
+// 350 net over 11 days of 31, so the pace lands near 986.
+assert.equal(Math.round(open!.so_far), 350);
+assert.equal(open?.projected, 986.36);
+// A payment into the card settles an older statement, so it is not part of this cycle's charges.
+const withPayment = openBill([...openRows, { date: "2026-12-10", amount: -500, name: "PAYMENT THANK YOU" }], { after: "2026-12-05", cutoffDay: 5, today: "2026-12-16" });
+assert.equal(Math.round(withPayment!.so_far), 350);
+// One week in, the pace is not worth quoting yet.
+assert.equal(openBill([{ date: "2026-12-06", amount: 100, name: "SHOP" }], { after: "2026-12-05", cutoffDay: 5, today: "2026-12-07" })?.projected, null);
+// That period has already closed: it is a statement, not a projection.
+assert.equal(openBill(openRows, { after: "2026-11-05", cutoffDay: 5, today: "2026-12-16" }), null);
+console.log("openBill ok");

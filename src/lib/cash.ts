@@ -5,7 +5,7 @@ import { getUser, moneyByMonth, sumOf, typicalMonthly, today as userToday } from
 import { todayIn, ymd } from "@/lib/format";
 import { isContribution } from "@/lib/invest";
 import { activeReserve, addDays, idleCash, matchCheck, safeToSpend, type Acct, type Reserve, type Stream } from "@/lib/insights";
-import { cardBillAmounts } from "@/lib/card-bills";
+import { cardBillAmounts, cardOpenAmounts } from "@/lib/card-bills";
 
 // Loads what the cash insights need and runs the math. Shared by the pages and the AI tools.
 // Own accounts, streams and transactions only: a partner's shared accounts are not the viewer's cash.
@@ -15,7 +15,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const uid = opts.userId ?? (await supabase.auth.getUser()).data.user?.id;
   if (!uid) throw new Error("Not signed in");
   const start = addDays(today, -90);
-  const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills] = await Promise.all([
+  const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills, opens] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
     // Two foreign keys point at accounts now, so each join names its constraint.
     supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, ends_on, is_income, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
@@ -23,6 +23,8 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
     cardBillAmounts(supabase, uid, today),
+    // What the card owes so far this cycle, and where that lands when this statement closes.
+    cardOpenAmounts(supabase, uid, today),
   ]);
   const a = toHome((accts ?? []) as (Acct & { id: string; bank_balance: number | null })[]);
   // A linked card payment carries its own statement amount, so safe to spend and the month's bills use it.
@@ -32,7 +34,16 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const s = ((streams ?? []) as unknown as (Stream & Joined)[]).map((x) => {
     const acc = Array.isArray(x.account) ? x.account[0] : x.account;
     const pays = Array.isArray(x.pays) ? x.pays[0] : x.pays;
-    return { ...x, account_type: acc?.type ?? null, pays_type: pays?.type ?? null, bill: bills.get(x.id ?? "") ?? null };
+    const open = opens.get(x.id ?? "");
+    return {
+      ...x,
+      account_type: acc?.type ?? null,
+      pays_type: pays?.type ?? null,
+      bill: bills.get(x.id ?? "") ?? null,
+      // The next payment after the one the closed statement covers: charges so far, carried to the cut-off day.
+      projected: open?.projected ?? null,
+      open_so_far: open?.so_far ?? null,
+    };
   });
 
   // Average monthly spend over the history we have, up to 90 days.
