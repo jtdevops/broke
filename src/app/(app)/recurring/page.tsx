@@ -85,7 +85,8 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   const cardGain = switchable.reduce((t, x) => t + x.gainMine, 0);
   const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, opens, all, accounts: payFrom, today };
 
-  const visible = live.filter((s) => (all ? true : s.active && !s.is_income && (!s.next_date || (s.next_date >= today && (!s.ends_on || s.next_date <= s.ends_on)))));
+  // A bill you added yourself can be money coming in too, so it stays on the list instead of being hidden as income.
+  const visible = live.filter((s) => (all ? true : s.active && (!s.is_income || s.status === "MANUAL") && (!s.next_date || (s.next_date >= today && (!s.ends_on || s.next_date <= s.ends_on)))));
 
   // Money you move between your own accounts, on a rhythm. Only offered when it is news: a row already pointing at
   // that account for that amount means you have tracked it.
@@ -208,7 +209,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                 )}
                 {s.status === "MANUAL" && (
                   <AddBill accounts={accounts} toAccounts={accounts} today={today} trigger="row"
-                    bill={{ id: s.id, merchant_name: s.merchant_name, average_amount: s.average_amount, frequency: s.frequency, next_date: s.next_date, account_id: null, pays_account_id: s.pays_account_id, ends_on: s.ends_on }} />
+                    bill={{ id: s.id, merchant_name: s.merchant_name, average_amount: s.average_amount, frequency: s.frequency, next_date: s.next_date, account_id: null, pays_account_id: s.pays_account_id, ends_on: s.ends_on, is_income: s.is_income }} />
                 )}
                 {!s.is_income && <CancelActions stream={s} kind={negotiable(s.merchant_name, categoryOf(s, txns))} state={state} />}
                 <RecurringToggle id={s.id} active={s.active} />

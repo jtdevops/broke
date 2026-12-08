@@ -58,6 +58,10 @@ assert.equal(r.transfers.length, 1);
 r = safeToSpend(accts, [streams[0], { ...savingsRow, bill: 420 }], "2026-10-22", reserve);
 assert.equal(r.transfers.length, 1);
 
+// A weekly bill that lands twice before the next pay counts twice.
+r = safeToSpend(accts, [streams[0], { ...s("Weekly rent", 100, "2026-10-22"), frequency: "WEEKLY" }], "2026-10-22");
+assert.deepEqual(r.bills.filter((b) => b.name === "Weekly rent").map((b) => b.date), ["2026-10-22", "2026-10-29"], "both landings");
+
 // A row with a last day stops counting after it, without being deleted.
 r = safeToSpend(accts, [{ ...s("Savings top up", 420, "2027-01-05"), ends_on: "2026-12-31", pays_type: "depository" }], "2026-10-22");
 assert.equal(r.bills.filter((b) => b.name === "Savings top up").length, 0, "past its last day");

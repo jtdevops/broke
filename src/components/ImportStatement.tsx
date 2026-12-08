@@ -12,7 +12,8 @@ import { applyMapping, categoryKey, parseStatement, type DateOrder, type Mapping
 import { pdfToTable, type PdfItem } from "@/lib/statement-pdf";
 import { createClient } from "@/utils/supabase/client";
 
-type Acct = { id: string; label: string };
+// synced: the bank sends this account, so its balance is the bank's and imported rows are extra history.
+type Acct = { id: string; label: string; synced?: boolean };
 
 const NEW = "__new";
 const ORDERS: { value: DateOrder; label: string }[] = [
@@ -37,6 +38,9 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
   const [pdfFile, setPdfFile] = useState<File | null>(null); // a locked PDF waiting for its password
   const [pdfPass, setPdfPass] = useState("");
   const [dedupe, setDedupe] = useState(true); // on: a row already in this account is skipped
+  const [opening, setOpening] = useState(""); // what the account held before the first row in the file
+  const target = accounts.find((a) => a.id === account);
+  const synced = !!target?.synced;
 
   const result = useMemo((): { rows: Row[]; skipped: number } => {
     if (!parsed) return { rows: [], skipped: 0 };
@@ -109,11 +113,18 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
     setErr("");
     const supabase = createClient();
     let acct = account;
+    // A manual account's balance is its opening balance plus every row in it, so the number asked for is the one
+    // before the first row in the file. A synced account keeps whatever the bank says.
+    const open = opening.trim() ? Number(opening) : null;
+    if (open != null && !Number.isFinite(open)) return setBusy(false), setErr("That balance is not a number.");
     if (acct === NEW) {
       // Currency left empty: a manual account is in the home currency (migration 0015).
-      const { data, error } = await supabase.from("accounts").insert({ name: newName.trim() || "Imported account", type: "depository", subtype: "checking", current_balance: 0, manual: true }).select("id").single();
+      const { data, error } = await supabase.from("accounts").insert({ name: newName.trim() || "Imported account", type: "depository", subtype: "checking", current_balance: open ?? 0, manual: true }).select("id").single();
       if (error) return setBusy(false), setErr("Couldn't create the account.");
       acct = data.id;
+    } else if (!synced && open != null) {
+      const { error } = await supabase.from("accounts").update({ current_balance: open }).eq("id", acct);
+      if (error) return setBusy(false), setErr("Couldn't save that balance.");
     }
     const [{ data: rules }, { data: cats }] = await Promise.all([
       supabase.from("rules").select(RULE_COLS).order("created_at", { ascending: false }),
@@ -252,7 +263,7 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
                   <div className="space-y-1.5">
                     <span className="block text-sm font-medium">Into account</span>
                     <Dropdown label="Into account" value={account} onChange={setAccount} placeholder="Choose an account"
-                      options={[...accounts.map((a) => ({ value: a.id, label: a.label })), { value: NEW, label: "New account", hint: `In ${currency}` }]} />
+                      options={[...accounts.map((a) => ({ value: a.id, label: a.label, hint: a.synced ? "synced" : undefined })), { value: NEW, label: "New account", hint: `In ${currency}` }]} />
                   </div>
                   {account === NEW && (
                     <label className="block space-y-1.5">
@@ -261,6 +272,17 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
                     </label>
                   )}
                 </div>
+
+                {!synced && (
+                  <label className="block space-y-1.5">
+                    <span className="text-sm font-medium">Balance before the first row <span className="font-normal text-muted">(optional)</span></span>
+                    <input value={opening} onChange={(e) => setOpening(e.target.value)} inputMode="decimal" placeholder="0.00" className="select" />
+                    <span className="block text-xs text-muted">A manual account is worked out as this plus every row in it, so enter what the account held just before the first transaction in the file.</span>
+                  </label>
+                )}
+                {synced && (
+                  <p className="text-xs text-muted">Synced account: your bank sets the balance. The rows you import add the history before the bank&apos;s own, and anything the bank sends again is skipped.</p>
+                )}
               </>
             )}
 

@@ -83,14 +83,16 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   const inn = Number(totals.data?.money_in ?? 0);
   const shared = (accounts ?? []).some((a) => a.owner_label);
   const own = (accounts ?? []).filter((a) => !a.owner_label).map((a) => ({ id: a.id, label: `${accountName(a)}${a.mask ? ` ··${a.mask}` : ""}` }));
-  const ownManual = (accounts ?? []).filter((a) => !a.owner_label && a.manual).map((a) => ({ id: a.id, label: accountName(a) }));
+  // Any of your own accounts can receive a statement import, synced ones included: it adds the history before the
+  // bank's own. A synced account keeps the balance the bank reports.
+  const ownImport = (accounts ?? []).filter((a) => !a.owner_label).map((a) => ({ id: a.id, label: `${accountName(a)}${a.mask ? ` ··${a.mask}` : ""}`, synced: !a.manual }));
   const more = new URLSearchParams(Object.entries({ q: sp.q, category, account, range, from, to, tag, limit: String(limit + PAGE) }).filter(([, v]) => v) as [string, string][]);
 
   if (!count && !q && !category && !account && !range && !from && !to && !tag)
     return (
       <EmptyBank title="No transactions yet" body="Link a bank and every purchase shows up here, cleaned up and categorised.">
         <AddTransaction accounts={own} cats={cats} allTags={tags} />
-        <ImportStatement link accounts={ownManual} locale={country.locale} currency={country.currency} />
+        <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} />
       </EmptyBank>
     );
 
@@ -109,7 +111,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
         <span className="flex items-center gap-4">
           {!!txns.length && <span className="tabular" title="Your own accounts, without transfers and hidden transactions">{shared ? "Yours: " : ""}{money(out)} out · <span className="text-good">{money(inn)} in</span></span>}
           <AddTransaction accounts={own} cats={cats} allTags={tags} />
-          <ImportStatement link accounts={ownManual} locale={country.locale} currency={country.currency} />
+          <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} />
           <Link href="/transactions/rules" className="text-ink underline underline-offset-2 hover:opacity-70">Rules</Link>
         </span>
       </div>

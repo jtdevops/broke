@@ -19,7 +19,7 @@ const FREQ = [
 const DAYS = Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
 
 type Account = { id: string; name: string };
-export type ManualBill = { id: string; merchant_name: string; average_amount: number; frequency: string; next_date: string | null; account_id: string | null; pays_account_id?: string | null; ends_on?: string | null };
+export type ManualBill = { id: string; merchant_name: string; average_amount: number; frequency: string; next_date: string | null; account_id: string | null; pays_account_id?: string | null; ends_on?: string | null; is_income?: boolean };
 
 // A bill you add yourself, for the ones that never repeat in a feed: a tax bill, a loan, a second card.
 // Stored in recurring as 'manual:<uuid>' with status MANUAL, which a sync never touches.
@@ -35,6 +35,7 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
   const [acct, setAcct] = useState(bill?.account_id ?? accounts[0]?.id ?? "");
   const [to, setTo] = useState(bill?.pays_account_id ?? "");
   const [until, setUntil] = useState(bill?.ends_on ?? "");
+  const [income, setIncome] = useState(bill?.is_income ?? false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const close = () => { setOpen(false); setErr(""); };
@@ -56,6 +57,7 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
       pays_account_id: to || null,
       // Empty means it keeps going. A date means it stops counting after that day, without deleting the row.
       ends_on: until || null,
+      is_income: income,
     };
     let error;
     if (bill) ({ error } = await supabase.from("recurring").update(fields).eq("id", bill.id).select("id"));
@@ -127,6 +129,10 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
               <label className="block space-y-1.5">
                 <span className="text-sm font-medium">Last one (optional)</span>
                 <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="select" />
+              </label>
+              <label className="flex items-start gap-2 text-sm pt-1">
+                <input type="checkbox" checked={income} onChange={(e) => setIncome(e.target.checked)} className="mt-0.5" />
+                <span>Money coming in <span className="text-muted">(a pension, a benefit, anything that pays you on a rhythm the bank does not label)</span></span>
               </label>
             </div>
             {accounts.length > 0 && (

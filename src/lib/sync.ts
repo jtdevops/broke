@@ -113,7 +113,16 @@ async function syncPlaid(item: PlaidItem) {
     for (const { plaid_transaction_id, ...p } of data ?? []) fromPending.set(plaid_transaction_id, { ...p, tags: p.tags ?? [] });
   }
   const carried = added.filter((t) => t.pending_transaction_id && fromPending.has(t.pending_transaction_id));
-  const fresh = added.filter((t) => !carried.includes(t));
+  let fresh = added.filter((t) => !carried.includes(t));
+  // A statement imported by hand may already hold rows the bank is sending now, where the history overlaps. The same
+  // count rule the import uses keeps them from being added a second time. Only manual rows are compared: a row the
+  // bank sent is already keyed by its own id and cannot be duplicated by this.
+  if (fresh.length) {
+    const dates = fresh.map((t) => t.date).sort();
+    const owned = [...new Set(fresh.map((t) => accountId.get(t.account_id)!))];
+    const { data: held } = await db.from("transactions").select("date, amount").in("account_id", owned).eq("manual", true).gte("date", dates[0]).lte("date", dates[dates.length - 1]);
+    if (held?.length) fresh = skipKnown(fresh, held.map((h) => ({ date: h.date as string, amount: Number(h.amount) }))).fresh;
+  }
   for (const c of chunks(carried)) {
     const { error } = await db.from("transactions").upsert(c.map((t) => ({ ...row(t), ...fromPending.get(t.pending_transaction_id!)! })), { onConflict: "plaid_transaction_id" });
     if (error) throw error;

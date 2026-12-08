@@ -120,16 +120,21 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string, res
   const cash = cashBalance(accts);
   const next = streams.filter((s) => isPaycheck(s) && s.next_date && s.next_date >= today).map((s) => s.next_date!).sort()[0];
   const payday = next ?? addDays(today, 14);
-  // Bills that leave the bank before the next pay. A card charge is left out: the card bill carries it instead.
-  const before = streams.filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday && !ended(s, s.next_date));
-  const bills = before
-    .filter((s) => !onCredit(s))
-    .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: streamAmount(s) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  const onCard = before
-    .filter(onCredit)
-    .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: streamAmount(s) }))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  // Bills that leave the bank before the next pay. A weekly or every-two-weeks bill can land twice in that window, so
+  // each one is expanded to its dates. A card charge is left out: the card bill carries it instead.
+  const before = streams.filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday);
+  const each = (s: Stream) => {
+    const out: { name: string; date: string; amount: number }[] = [];
+    const step = STEP_DAYS[s.frequency];
+    for (let d = s.next_date!, i = 0; d < payday && i < 8; i++) {
+      if (d >= today && !ended(s, d)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
+      if (!step) break;
+      d = addDays(d, step);
+    }
+    return out;
+  };
+  const bills = before.filter((s) => !onCredit(s)).flatMap(each).sort((a, b) => a.date.localeCompare(b.date));
+  const onCard = before.filter(onCredit).flatMap(each).sort((a, b) => a.date.localeCompare(b.date));
   const freq = streams.find((s) => isPaycheck(s) && s.next_date === next)?.frequency;
   const gap = next && freq ? PAY_DAYS[freq] : undefined;
   // A standing transfer you track as its own row already leaves the bank on its own date. Any reserve amount a row
