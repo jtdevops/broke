@@ -72,6 +72,11 @@ async function UntilNextPay({ profile }: { profile: Record<string, unknown> }) {
           ))}
         </ul>
       )}
+      {s.skipped.length > 0 && (
+        <p className="text-xs text-muted">
+          Skipped this time: {s.skipped.map((b) => `${b.name} on ${dateLabel(b.date, { month: "short", day: "numeric" })}`).join(", ")}.
+        </p>
+      )}
     </section>
   );
 }

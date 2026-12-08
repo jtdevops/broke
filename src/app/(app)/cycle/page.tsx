@@ -4,7 +4,7 @@ import { cashInsights } from "@/lib/cash";
 import { addMonths, payCycle, perPay, type Ev } from "@/lib/cycle";
 import { getUser, today as userToday } from "@/lib/data";
 import { dayLabel, money, money0, ymd } from "@/lib/format";
-import { activeReserve, addDays, extraOn, isPaycheck, streamAmount, transferDate, type Reserve } from "@/lib/insights";
+import { activeReserve, addDays, extraOn, isPaycheck, paused, streamAmount, transferDate, type Reserve } from "@/lib/insights";
 
 // Days between charges for the frequencies that repeat by days. Monthly and up step by calendar month.
 const DAY_STEP: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHLY: 15 };
@@ -51,7 +51,10 @@ export default async function Cycle() {
       // The first payment is the statement amount when broke worked one out; later ones fall back to the average.
       // First: the closed statement, which is final. Then the open cycle at the pace so far; too early for a pace,
       // the last statement is a far better guess than a trailing average the card has outgrown.
-      dates.forEach((date, i) => events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: "bill" }));
+      // A skipped stretch keeps its place in the week, greyed, and moves no money.
+      dates.forEach((date, i) =>
+        events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill" }),
+      );
     }
   }
 
@@ -119,14 +122,15 @@ export default async function Cycle() {
               <span className="text-xs text-muted tabular">{b.rows.length ? `${money(b.income)} in, ${money(b.out)} out` : "nothing due"}</span>
             </div>
             {b.rows.map((r) => (
-              <div key={`${r.date}-${r.name}-${r.amount}`} className="flex items-center justify-between gap-3 px-6 py-2 text-sm">
+              <div key={`${r.date}-${r.name}-${r.amount}`} className={`flex items-center justify-between gap-3 px-6 py-2 text-sm ${r.kind === "skipped" ? "opacity-50" : ""}`}>
                 <span className="flex-1 min-w-0 truncate">
                   {r.name}
                   <span className="text-xs text-muted"> · {dayLabel(r.date)}</span>
                   {r.kind === "pay" && <span className="text-xs text-good"> · pay</span>}
                   {r.kind === "savings" && <span className="text-xs text-muted"> · savings</span>}
+                  {r.kind === "skipped" && <span className="text-xs text-muted"> · skipped this time</span>}
                 </span>
-                <span className={`tabular ${r.kind === "pay" ? "text-good" : ""}`}>{r.kind === "pay" ? "+" : "-"}{money(r.amount)}</span>
+                <span className={`tabular ${r.kind === "pay" ? "text-good" : ""} ${r.kind === "skipped" ? "text-muted line-through" : ""}`}>{r.kind === "pay" ? "+" : "-"}{money(r.amount)}</span>
               </div>
             ))}
             <div className="flex items-center justify-between gap-3 px-6 py-2 border-t border-line text-xs">

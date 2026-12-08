@@ -6,7 +6,8 @@ import { useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
 import { Modal } from "@/components/Modal";
 import { toast } from "@/components/Toast";
-import { nextOnDay } from "@/lib/cycle";
+import { addMonths, nextOnDay } from "@/lib/cycle";
+import { addDays } from "@/lib/insights";
 import { createClient } from "@/utils/supabase/client";
 
 const FREQ = [
@@ -17,9 +18,14 @@ const FREQ = [
   { value: "ANNUALLY", label: "Once a year" },
 ];
 const DAYS = Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
+// Enough to offer a skip of "the next two" without a calendar: how far each frequency steps.
+const STEP: Record<string, { days?: number; months?: number }> = {
+  WEEKLY: { days: 7 }, BIWEEKLY: { days: 14 }, SEMI_MONTHLY: { days: 15 }, MONTHLY: { months: 1 }, QUARTERLY: { months: 3 }, ANNUALLY: { months: 12 },
+};
+const SKIPS = [1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: n === 1 ? "Next payment" : `Next ${n} payments` }));
 
 type Account = { id: string; name: string };
-export type ManualBill = { id: string; merchant_name: string; average_amount: number; frequency: string; next_date: string | null; account_id: string | null; pays_account_id?: string | null; ends_on?: string | null; is_income?: boolean };
+export type ManualBill = { id: string; merchant_name: string; average_amount: number; frequency: string; next_date: string | null; account_id: string | null; pays_account_id?: string | null; ends_on?: string | null; skip_from?: string | null; skip_to?: string | null };
 
 // A bill you add yourself, for the ones that never repeat in a feed: a tax bill, a loan, a second card.
 // Stored in recurring as 'manual:<uuid>' with status MANUAL, which a sync never touches.
@@ -35,10 +41,20 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
   const [acct, setAcct] = useState(bill?.account_id ?? accounts[0]?.id ?? "");
   const [to, setTo] = useState(bill?.pays_account_id ?? "");
   const [until, setUntil] = useState(bill?.ends_on ?? "");
-  const [income, setIncome] = useState(bill?.is_income ?? false);
+  const [skipFrom, setSkipFrom] = useState(bill?.skip_from ?? "");
+  const [skipTo, setSkipTo] = useState(bill?.skip_to ?? "");
+  const [skipN, setSkipN] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const close = () => { setOpen(false); setErr(""); };
+  // "Skip the next two" turned into the two dates a row stores, on the day and rhythm chosen above.
+  function skipWindow(n: number) {
+    const first = nextOnDay(today, Number(day));
+    const step = STEP[freq];
+    let to = first;
+    for (let i = 1; i < n; i++) to = step?.days ? addDays(to, step.days) : addMonths(to, step.months ?? 1);
+    return { from: first, to };
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -57,7 +73,9 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
       pays_account_id: to || null,
       // Empty means it keeps going. A date means it stops counting after that day, without deleting the row.
       ends_on: until || null,
-      is_income: income,
+      // A stretch with no payment: the row keeps its dates but nothing inside the window is taken.
+      skip_from: skipFrom || null,
+      skip_to: skipTo || null,
     };
     let error;
     if (bill) ({ error } = await supabase.from("recurring").update(fields).eq("id", bill.id).select("id"));
@@ -130,10 +148,28 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
                 <span className="text-sm font-medium">Last one (optional)</span>
                 <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="select" />
               </label>
-              <label className="flex items-start gap-2 text-sm pt-1">
-                <input type="checkbox" checked={income} onChange={(e) => setIncome(e.target.checked)} className="mt-0.5" />
-                <span>Money coming in <span className="text-muted">(a pension, a benefit, anything that pays you on a rhythm the bank does not label)</span></span>
-              </label>
+            </div>
+            <div className="space-y-1.5">
+              <span className="block text-sm font-medium">Skip a stretch</span>
+              <Dropdown
+                label="Skip a stretch" placeholder="Nothing skipped" value={skipN} options={SKIPS}
+                onChange={(v) => { setSkipN(v); const w = skipWindow(Number(v)); setSkipFrom(w.from); setSkipTo(w.to); }}
+              />
+              {skipFrom && skipTo ? (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  <label className="block space-y-1.5">
+                    <span className="text-xs text-muted">No payment from</span>
+                    <input type="date" value={skipFrom} onChange={(e) => setSkipFrom(e.target.value)} className="select" />
+                  </label>
+                  <label className="block space-y-1.5">
+                    <span className="text-xs text-muted">Back on</span>
+                    <input type="date" value={skipTo} onChange={(e) => setSkipTo(e.target.value)} className="select" />
+                  </label>
+                </div>
+              ) : null}
+              <span className="block text-xs text-muted">
+                Those payments still show in the week, greyed, and are not taken from the balance. The bill comes back on its own after that date.
+              </span>
             </div>
             {accounts.length > 0 && (
               <div className="space-y-1.5">

@@ -25,6 +25,8 @@ type Stream = {
   last_date: string | null;
   next_date: string | null;
   ends_on: string | null;
+  skip_from: string | null;
+  skip_to: string | null;
   is_income: boolean;
   active: boolean;
   status: string | null;
@@ -45,7 +47,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   // Own streams and charges only; a partner's shared recurring charges are not yours to pay or cancel.
   const { data, error } = await supabase
     .from("recurring")
-    .select("id, merchant_name, frequency, average_amount:home_average, last_date, next_date, ends_on, is_income, active, status, pays_account_id, category:categories(key, label, color, icon)")
+    .select("id, merchant_name, frequency, average_amount:home_average, last_date, next_date, ends_on, skip_from, skip_to, is_income, active, status, pays_account_id, category:categories(key, label, color, icon)")
     .eq("user_id", uid)
     // Stopped streams stay in the list so they can be kept again; the Upcoming tab filters them out.
     .order("next_date", { ascending: true, nullsFirst: false });
@@ -85,8 +87,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   const cardGain = switchable.reduce((t, x) => t + x.gainMine, 0);
   const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, opens, all, accounts: payFrom, today };
 
-  // A bill you added yourself can be money coming in too, so it stays on the list instead of being hidden as income.
-  const visible = live.filter((s) => (all ? true : s.active && (!s.is_income || s.status === "MANUAL") && (!s.next_date || (s.next_date >= today && (!s.ends_on || s.next_date <= s.ends_on)))));
+  const visible = live.filter((s) => (all ? true : s.active && !s.is_income && (!s.next_date || (s.next_date >= today && (!s.ends_on || s.next_date <= s.ends_on)))));
 
   // Money you move between your own accounts, on a rhythm. Only offered when it is news: a row already pointing at
   // that account for that amount means you have tracked it.
@@ -189,6 +190,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                   {FREQ_LABEL[s.frequency] ?? s.frequency}
                   {s.next_date ? ` · next ${dayLabel(s.next_date)}` : s.last_date ? ` · last ${dayLabel(s.last_date)}` : ""}
                   {s.ends_on ? ` · ends ${dayLabel(s.ends_on)}` : ""}
+                  {s.skip_from && s.skip_to ? ` · skipped to ${dayLabel(s.skip_to)}` : ""}
                 </div>
                 {(() => {
                   const to = s.pays_account_id ? accounts.find((a) => a.id === s.pays_account_id)?.name : null;
@@ -209,7 +211,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                 )}
                 {s.status === "MANUAL" && (
                   <AddBill accounts={accounts} toAccounts={accounts} today={today} trigger="row"
-                    bill={{ id: s.id, merchant_name: s.merchant_name, average_amount: s.average_amount, frequency: s.frequency, next_date: s.next_date, account_id: null, pays_account_id: s.pays_account_id, ends_on: s.ends_on, is_income: s.is_income }} />
+                    bill={{ id: s.id, merchant_name: s.merchant_name, average_amount: s.average_amount, frequency: s.frequency, next_date: s.next_date, account_id: null, pays_account_id: s.pays_account_id, ends_on: s.ends_on, skip_from: s.skip_from, skip_to: s.skip_to }} />
                 )}
                 {!s.is_income && <CancelActions stream={s} kind={negotiable(s.merchant_name, categoryOf(s, txns))} state={state} />}
                 <RecurringToggle id={s.id} active={s.active} />

@@ -14,6 +14,17 @@ assert.equal(b[0].month, "2026-12");
 assert.equal(b[11].month, "2027-02");
 console.log("bands ok");
 
+// A skipped payment keeps its place in the week and moves no money.
+const skips: Ev[] = [
+  { name: "Property tax", date: "2026-12-30", amount: 200, kind: "skipped" },
+  { name: "Insurance", date: "2026-12-10", amount: 100, kind: "bill" },
+];
+const sk = payCycle(1000, skips, "2026-12-01", "2026-12-31");
+assert.equal(sk.end, 900, "only the real bill leaves");
+assert.equal(sk.bills, 100);
+assert.equal(sk.bands[3].rows.length, 1, "the skipped one still shows in week 4");
+assert.equal(sk.bands[3].out, 0, "and adds nothing to the week");
+
 // A bill you add yourself: the next time its day comes round.
 assert.equal(nextOnDay("2026-12-07", 15), "2026-12-15", "later this month");
 assert.equal(nextOnDay("2026-12-07", 5), "2027-01-05", "already passed, so next month");

@@ -3,12 +3,14 @@
 
 export type Acct = { type: string; subtype: string | null; current_balance: number | null; available_balance: number | null; included: boolean };
 // bill: the next payment worked out from a linked account (a card's own statement). Null or missing = use the average.
-export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null; projected?: number | null; open_so_far?: number | null };
+export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null; projected?: number | null; open_so_far?: number | null; skip_from?: string | null; skip_to?: string | null };
 // A charge on a credit card. It leaves the card, not the bank, and the card bill carries it later. Counting both
 // would take the same money out twice.
 export const onCredit = (s: Stream) => s.account_type === "credit";
 // Past its last day: the row still exists, but it no longer lands.
 export const ended = (s: Stream, d: string) => !!s.ends_on && d > s.ends_on;
+// Inside a skipped stretch: the row still lands on its date, but nothing is taken. It resumes after `skip_to`.
+export const paused = (s: Stream, d: string) => !!s.skip_from && !!s.skip_to && d >= s.skip_from && d <= s.skip_to;
 // What a bill is expected to cost: the linked statement when broke worked one out, else the average.
 export const streamAmount = (s: Stream) => (s.bill != null ? s.bill : Number(s.average_amount));
 
@@ -123,11 +125,17 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string, res
   // Bills that leave the bank before the next pay. A weekly or every-two-weeks bill can land twice in that window, so
   // each one is expanded to its dates. A card charge is left out: the card bill carries it instead.
   const before = streams.filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday);
+  // A skipped stretch still shows in the week, so it is reported apart from what leaves the bank.
+  const skipped: { name: string; date: string; amount: number }[] = [];
   const each = (s: Stream) => {
     const out: { name: string; date: string; amount: number }[] = [];
     const step = STEP_DAYS[s.frequency];
     for (let d = s.next_date!, i = 0; d < payday && i < 8; i++) {
-      if (d >= today && !ended(s, d)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
+      if (d >= today && !ended(s, d)) {
+        const row = { name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) };
+        if (paused(s, d)) skipped.push(row);
+        else out.push(row);
+      }
       if (!step) break;
       d = addDays(d, step);
     }
@@ -159,6 +167,7 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string, res
   return {
     cash, current: cashCurrent(accts), ...cashWords(accts), payday, paydayGuessed: !next, bills: all, due, safe: cash - due, transfers,
     onCard, onCardDue: sum(onCard.map((b) => b.amount)), // reported, not taken off: it goes out with the card bill
+    skipped: skipped.sort((a, b) => a.date.localeCompare(b.date)), // shown in the week, not taken off
   };
 }
 
@@ -168,8 +177,9 @@ export function billsDueThisMonth(streams: Stream[], today: string) {
   const end = today.slice(0, 8) + String(new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate()).padStart(2, "0");
   const out: { name: string; date: string; amount: number }[] = [];
   for (const s of streams.filter((s) => !s.is_income && !onCredit(s) && s.next_date && s.next_date >= today))
-    // A row with a last day stops there instead of running to the end of the month.
-    for (let d = s.next_date!; d <= end && !ended(s, d); d = addDays(d, STEP_DAYS[s.frequency] ?? 99)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
+    // A row with a last day stops there instead of running to the end of the month, and a skipped stretch is no bill.
+    for (let d = s.next_date!; d <= end && !ended(s, d); d = addDays(d, STEP_DAYS[s.frequency] ?? 99))
+      if (!paused(s, d)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 

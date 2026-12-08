@@ -2,7 +2,8 @@
 // point needs money from savings. The shape of a paper bill calendar, from live rows.
 // Pure: no "@/", so `node src/lib/cycle.test.ts` runs it directly.
 
-export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" };
+// skipped: a bill that would have landed but is inside a skipped stretch. It shows in the week and moves nothing.
+export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped" };
 export type Band = { label: string; start: string; end: string; month: string };
 export type Filled = Band & { rows: Ev[]; out: number; income: number; after: number };
 
@@ -82,7 +83,7 @@ export function payCycle(cash: number, events: Ev[], from: string, to: string) {
     const rows = inside
       .filter((e) => e.date >= b.start && e.date <= b.end)
       .sort((x, y) => x.date.localeCompare(y.date) || (x.kind === "pay" ? -1 : 1) - (y.kind === "pay" ? -1 : 1));
-    const out = rows.filter((r) => r.kind !== "pay").reduce((s, r) => s + r.amount, 0);
+    const out = rows.filter((r) => r.kind === "bill" || r.kind === "savings").reduce((s, r) => s + r.amount, 0);
     const income = rows.filter((r) => r.kind === "pay").reduce((s, r) => s + r.amount, 0);
     bal += income - out;
     return { ...b, rows, out, income, after: bal };
@@ -92,6 +93,7 @@ export function payCycle(cash: number, events: Ev[], from: string, to: string) {
   let run = cash;
   // Same day: money in lands before money out, so a pay and a transfer on one day never read as a shortfall.
   for (const e of [...inside].sort((x, y) => x.date.localeCompare(y.date) || (y.kind === "pay" ? 1 : 0) - (x.kind === "pay" ? 1 : 0))) {
+    if (e.kind === "skipped") continue;
     run += e.kind === "pay" ? e.amount : -e.amount;
     if (run < low.amount) low = { date: e.date, amount: run };
   }

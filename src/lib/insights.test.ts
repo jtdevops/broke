@@ -58,6 +58,15 @@ assert.equal(r.transfers.length, 1);
 r = safeToSpend(accts, [streams[0], { ...savingsRow, bill: 420 }], "2026-10-22", reserve);
 assert.equal(r.transfers.length, 1);
 
+// A skipped stretch: the payment still shows for the week, but nothing is taken.
+r = safeToSpend(accts, [{ ...s("Property tax", 200, "2026-10-24"), skip_from: "2026-10-24", skip_to: "2026-11-30" }], "2026-10-22");
+assert.equal(r.bills.filter((b) => b.name === "Property tax").length, 0, "not taken");
+assert.deepEqual(r.skipped.map((b) => b.date), ["2026-10-24"], "but still reported");
+// Outside the stretch it is a bill again.
+r = safeToSpend(accts, [{ ...s("Property tax", 200, "2026-10-24"), skip_from: "2026-10-01", skip_to: "2026-10-20" }], "2026-10-22");
+assert.equal(r.bills.filter((b) => b.name === "Property tax").length, 1);
+assert.equal(r.skipped.length, 0);
+
 // A weekly bill that lands twice before the next pay counts twice.
 r = safeToSpend(accts, [streams[0], { ...s("Weekly rent", 100, "2026-10-22"), frequency: "WEEKLY" }], "2026-10-22");
 assert.deepEqual(r.bills.filter((b) => b.name === "Weekly rent").map((b) => b.date), ["2026-10-22", "2026-10-29"], "both landings");

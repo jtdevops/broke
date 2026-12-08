@@ -18,7 +18,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills, opens] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
     // Two foreign keys point at accounts now, so each join names its constraint.
-    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, ends_on, is_income, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
+    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, ends_on, skip_from, skip_to, is_income, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
     moneyByMonth(supabase, start),
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
