@@ -6,6 +6,7 @@ import { CategoryCheck, type Checks } from "@/components/CategoryCheck";
 import { AddTransaction } from "@/components/ManualTxn";
 import { TxnRow } from "@/components/TxnRow";
 import { pairTransfers } from "@/lib/transfers";
+import type { Rec } from "@/lib/recurring-match";
 import { periodBalances, runningBalances } from "@/lib/running-balance";
 import { countryOf } from "@/lib/countries";
 import { accountName, allTags, categories, getUser, today, TXN_SELECT, withAccountNames, type Txn } from "@/lib/data";
@@ -53,7 +54,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
     ? supabase.from("transactions").select("id, amount, date").eq("account_id", account).order("date", { ascending: false }).order("id").limit(MAX)
     : Promise.resolve({ data: null, error: null });
 
-  const [{ data, count, error }, cats, { data: accounts, error: acctError }, tags, totals, checks, tipRow, walkRows] = await Promise.all([
+  const [{ data, count, error }, cats, { data: accounts, error: acctError }, tags, totals, checks, tipRow, walkRows, { data: recRows }] = await Promise.all([
     query,
     categories(),
     supabase.from("accounts").select("id, name, custom_name, mask, owner_label, manual").order("name"),
@@ -64,7 +65,10 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
     fetchChecks(supabase, user!.id, ymd(now)),
     tipQuery,
     walkQuery,
+    // The repeating rows, so a charge that is one of them says so on the list.
+    supabase.from("recurring").select("id, merchant_name, average_amount, active, status, next_date").eq("user_id", user!.id),
   ]);
+  const recs = (recRows ?? []) as Rec[];
   if (error || acctError || totals.error || tipRow.error || walkRows.error) throw new Error((error ?? acctError ?? totals.error ?? tipRow.error ?? walkRows.error)!.message);
   const txns = withAccountNames((data ?? []) as unknown as Txn[]);
   const pairs = pairTransfers(txns); // a card payment shows once, on the account it left
@@ -125,7 +129,12 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
           </thead>
           <tbody>
             {txns.filter((t) => !pairs.hidden.has(t.id)).map((t) => (
-              <TxnRow key={t.id} t={t} cats={cats} allTags={tags} to={pairs.to.get(t.id)} balance={balances?.get(t.id)} period={periods?.get(t.id)} />
+              // The key carries the fields a row keeps in local state, so a rule that rewrites this row remounts it
+              // with the new values instead of leaving the old ones on screen until you navigate away and back.
+              <TxnRow
+                key={`${t.id}:${t.category_id ?? ""}:${t.ignored ? 1 : 0}:${(t.tags ?? []).join(",")}`}
+                t={t} cats={cats} allTags={tags} recs={recs} to={pairs.to.get(t.id)} balance={balances?.get(t.id)} period={periods?.get(t.id)}
+              />
             ))}
           </tbody>
         </table>

@@ -16,6 +16,13 @@ const KINDS = [
   { value: "other", label: "Something else (cash, a car, a home)" },
 ];
 
+// Depository kinds. The Accounts page puts savings in its own tile, and only checking is money you spend from.
+const SUBTYPES = [
+  { value: "checking", label: "Checking" },
+  { value: "savings", label: "Savings" },
+  { value: "money market", label: "Money market" },
+];
+
 const CUTOFF_DAYS = [
   { value: "", label: "None (no Period column)" },
   ...Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
@@ -26,9 +33,9 @@ const CUTOFF_DAYS = [
 // sync, so only accounts you added or imported can be deleted; a linked one is hidden instead, or its bank removed
 // under Connections. Optional bill_cutoff_day (1–31) shows a Period column on Activity that resets on that day.
 // A currency of null means the home currency, which is what a feed sends when it gives no code.
-export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = null, currency = null, currencies = [], homeCurrency = "USD" }: {
+export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = null, currency = null, currencies = [], homeCurrency = "USD", subtype = null }: {
   id: string; name: string; bankName: string; type: string; manual: boolean;
-  billCutoffDay?: number | null; currency?: string | null; currencies?: string[]; homeCurrency?: string;
+  billCutoffDay?: number | null; currency?: string | null; currencies?: string[]; homeCurrency?: string; subtype?: string | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -36,6 +43,7 @@ export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = 
   const [kind, setKind] = useState(type);
   const [cutoff, setCutoff] = useState(billCutoffDay != null ? String(billCutoffDay) : "");
   const [cur, setCur] = useState(currency ?? "");
+  const [sub, setSub] = useState(subtype ?? "checking");
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [err, setErr] = useState("");
@@ -53,10 +61,11 @@ export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = 
     };
     if (kind !== type) patch.type_override = kind;
     if (cur !== (currency ?? "")) patch.currency = cur || null;
+    if (sub !== (subtype ?? "")) patch.subtype = sub;
     // RLS blocks with 0 rows, not an error.
     const { data, error } = await createClient().from("accounts").update(patch).eq("id", id).select("id");
     setBusy(false);
-    if (error || !data?.length) return setErr(/type_override|bill_cutoff|currency/.test(error?.message ?? "") ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
+    if (error || !data?.length) return setErr(/type_override|bill_cutoff|currency|subtype/.test(error?.message ?? "") ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
     close();
     toast("Saved");
     router.refresh();
@@ -93,6 +102,13 @@ export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = 
               <Dropdown label="Kind of account" placeholder="Choose a kind" value={kind} onChange={setKind} options={KINDS} />
               <p className="text-xs text-muted">A credit card&apos;s balance counts as money you owe. A bank account&apos;s counts as money you have.</p>
             </div>
+            {kind === "depository" && (
+              <div className="space-y-1.5">
+                <span className="block text-sm font-medium">Checking or savings?</span>
+                <Dropdown label="Checking or savings" placeholder="Checking" value={sub} onChange={setSub} options={SUBTYPES} />
+                <p className="text-xs text-muted">Savings lands in its own tile, and is money you move across rather than spend from.</p>
+              </div>
+            )}
             {!!codes.length && (
               <div className="space-y-1.5">
                 <span className="block text-sm font-medium">Currency</span>

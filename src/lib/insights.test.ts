@@ -35,6 +35,35 @@ assert.equal(billsDueThisMonth(linked, "2026-10-22")[0].amount, 2892.04);
 r = safeToSpend(accts, [linked[0], { ...linked[1], bill: null }], "2026-10-22");
 assert.equal(r.bills[0].amount, 5851.05);
 
+// A charge on a card does not leave the bank: the card bill does. Reported, never taken off.
+const cardStream: Stream = { ...s("Netflix", 20, "2026-10-24"), account_type: "credit" };
+r = safeToSpend(accts, [streams[0], streams[2], cardStream], "2026-10-22");
+assert.deepEqual(r.bills.map((b) => b.name), ["Rent"]);
+assert.equal(r.onCardDue, 20);
+assert.equal(r.safe, 23000 - 1800);
+assert.deepEqual(billsDueThisMonth([cardStream], "2026-10-22"), [], "not a bill of the month either");
+// A bill paid from the bank still counts.
+assert.equal(safeToSpend(accts, [streams[0], { ...s("Hydro", 60, "2026-10-24"), account_type: "depository" }], "2026-10-22").bills.length, 1);
+
+// A standing transfer row already moves the money, so the reserve's same amount is not taken out of it twice.
+const reserve = { on: true, transfer: { amount: 1000, timing: "payday" as const } };
+const savingsRow: Stream = { ...s("Transfer to Savings", 1000, "2026-10-24"), pays_type: "depository" };
+r = safeToSpend(accts, [streams[0], savingsRow], "2026-10-22", reserve);
+assert.equal(r.bills.filter((b) => b.name === "Transfer to Savings").length, 1, "the row still leaves the bank");
+assert.equal(r.transfers.length, 0, "the reserve steps aside for the amount the row covers");
+// Nothing tracked yet: the reserve is the only thing that moves it.
+r = safeToSpend(accts, [streams[0]], "2026-10-22", reserve);
+assert.equal(r.transfers.length, 1);
+// A row for a different amount does not hide the reserve's own.
+r = safeToSpend(accts, [streams[0], { ...savingsRow, bill: 420 }], "2026-10-22", reserve);
+assert.equal(r.transfers.length, 1);
+
+// A row with a last day stops counting after it, without being deleted.
+r = safeToSpend(accts, [{ ...s("Savings top up", 420, "2027-01-05"), ends_on: "2026-12-31", pays_type: "depository" }], "2026-10-22");
+assert.equal(r.bills.filter((b) => b.name === "Savings top up").length, 0, "past its last day");
+r = safeToSpend(accts, [{ ...s("Savings top up", 420, "2026-10-24"), ends_on: "2026-12-31", pays_type: "depository" }], "2026-10-22");
+assert.equal(r.bills.filter((b) => b.name === "Savings top up").length, 1, "still before its last day");
+
 // No paycheck: 14-day window, interest isn't a payday.
 r = safeToSpend(accts, streams.slice(1), "2026-10-22");
 assert.equal(r.payday, "2026-11-05");

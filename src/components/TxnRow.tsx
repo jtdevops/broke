@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, NotebookPen, PiggyBank, Trash2, Wand2, X } from "lucide-react";
+import { Ban, NotebookPen, PiggyBank, Repeat, Trash2, Wand2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
@@ -11,14 +11,16 @@ import { SavingsMark } from "@/components/SavingsMark";
 import { categoryOptions, emptyRule, RuleDialog, type Draft } from "@/components/RuleForm";
 import { TagButton, TagChip, TagEditor } from "@/components/Tags";
 import { toast } from "@/components/Toast";
+import { nextOnDay } from "@/lib/cycle";
 import type { Category, Txn } from "@/lib/data";
+import { matchRecurring, type Rec } from "@/lib/recurring-match";
 import { displayName } from "@/lib/format";
 import { createClient } from "@/utils/supabase/client";
 import { useMoney } from "@/components/Money";
 
 type Patch = Partial<Pick<Txn, "category_id" | "note" | "ignored" | "tags">> & { checked_at?: string };
 
-export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn; cats: Category[]; allTags?: string[]; to?: string; balance?: number; period?: number }) {
+export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }: { t: Txn; cats: Category[]; allTags?: string[]; recs?: Rec[]; to?: string; balance?: number; period?: number }) {
   const { dayLabel, dateLabel, signed, money } = useMoney();
   const router = useRouter();
   const [ignored, setIgnored] = useState(t.ignored);
@@ -33,6 +35,8 @@ export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn;
   // A partner's shared row is read-only here: RLS lets you see it, not change it.
   const mine = !t.account?.owner_label;
   const cat = cats.find((c) => c.id === catId);
+  // A charge that repeats: the row it belongs to, matched on the merchant and how much it costs.
+  const rec = matchRecurring(t, recs);
   const label = (id: string) => cats.find((c) => c.id === id)?.label ?? "Uncategorized";
   const options = [{ value: "", label: "Uncategorized", icon: <CategoryIcon size={26} /> }, ...categoryOptions(cats)];
   // A new rule starts from this merchant ("Uber", not "UBER *TRIP 8812") and the category it has now.
@@ -98,6 +102,38 @@ export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn;
   }
 
 
+  // Mark a charge as a bill you pay again, or turn that off. A bill added this way is your own (status MANUAL),
+  // so a sync never removes it. The amount and the day come from this charge.
+  async function toggleRecurring() {
+    const supabase = createClient();
+    if (rec) {
+      const { data, error } = await supabase.from("recurring").update({ active: false }).eq("id", rec.id).select("id");
+      if (error || !data?.length) return toast("Couldn't save that. Try again.");
+      toast(`${name} no longer counts as a recurring bill`, () => {
+        supabase.from("recurring").update({ active: true }).eq("id", rec.id).select("id");
+      });
+      return router.refresh();
+    }
+    const { data: me } = await supabase.auth.getUser();
+    if (!me.user) return toast("Not signed in.");
+    const { error } = await supabase.from("recurring").insert({
+      user_id: me.user.id,
+      // Fallback because crypto.randomUUID needs a secure context, and a LAN address over plain http is not one.
+      plaid_stream_id: `manual:${globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`}`,
+      merchant_name: t.merchant_name ?? t.name,
+      frequency: "MONTHLY",
+      average_amount: Math.abs(t.amount),
+      next_date: nextOnDay(new Date().toISOString().slice(0, 10), Number(t.date.slice(8, 10))),
+      is_income: false,
+      active: true,
+      status: "MANUAL",
+      account_id: t.account?.id ?? null,
+    });
+    if (error) return toast("Couldn't save that. Open Setup to run the database update.");
+    toast(`${name} counts as a recurring bill now`);
+    router.refresh();
+  }
+
   // On narrow layouts the category and action columns are hidden, so tapping the row opens a sheet instead.
   const narrow = () => !!actions.current && getComputedStyle(actions.current).display === "none";
 
@@ -114,6 +150,7 @@ export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn;
             <div className="truncate max-w-28 @md:max-w-48 @2xl:max-w-72">{name}</div>
             {to && <div className="text-xs text-muted">To {to}</div>}
             {(t.pending || t.manual) && <div className="text-xs text-muted">{t.pending ? "Pending" : mine ? "Added by you" : `Added by ${t.account?.owner_label}`}</div>}
+            {rec && <div className="text-xs text-muted">Recurring · {money(Number(rec.average_amount))}</div>}
             {!!tags.length && <div className="flex flex-wrap gap-1 mt-1">{tags.map((g) => <TagChip key={g} tag={g} />)}</div>}
             {!mine && t.note && <div className="mt-1 text-xs text-muted">{t.note}</div>}
             {mine && noteOpen && (
@@ -146,6 +183,15 @@ export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn;
         {mine && <div className="flex gap-1 text-muted">
           <TagButton tags={tags} all={allTags} label={`Tags for ${name}`} onSave={saveTags} />
           <button title="Mark as savings" aria-label={`Mark ${name} as savings`} onClick={() => setSavingOpen(true)} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink"><PiggyBank size={17} /></button>
+          <button
+            title={rec ? "Stop counting this as a recurring bill" : "Mark as a recurring bill"}
+            aria-label={rec ? `Stop counting ${name} as a recurring bill` : `Mark ${name} as a recurring bill`}
+            aria-pressed={!!rec}
+            onClick={toggleRecurring}
+            className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${rec ? "text-ink" : "hover:text-ink"}`}
+          >
+            <Repeat size={17} />
+          </button>
           <button title="Add a note" aria-label={`Add a note to ${name}`} onClick={() => setNoteOpen(true)} className={`p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink ${t.note ? "text-ink" : ""}`}><NotebookPen size={17} /></button>
           <button
             title={ignored ? "Count in totals again" : "Hide from totals"}
@@ -208,6 +254,7 @@ export function TxnRow({ t, cats, allTags = [], to, balance, period }: { t: Txn;
                 className="select"
               />
             </label>
+            <button onClick={toggleRecurring} className="btn w-full !py-2.5">{rec ? "Stop counting this as recurring" : "Mark as a recurring bill"}</button>
             <button onClick={toggleIgnore} className="btn w-full !py-2.5">{ignored ? "Count in totals again" : "Hide from totals"}</button>
             {t.manual && <button onClick={remove} className="btn w-full !py-2.5 text-bad">Delete transaction</button>}
           </>

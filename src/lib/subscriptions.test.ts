@@ -1,6 +1,6 @@
 // Run: node src/lib/subscriptions.test.ts
 import assert from "node:assert/strict";
-import { cancelPrompt, cancelUrl, negotiable, negotiatePrompt, priceHike, subscriptionAlerts, type Charge, type Stream } from "./subscriptions.ts";
+import { cancelPrompt, cancelUrl, isBillPayment, negotiable, negotiatePrompt, priceHike, subscriptionAlerts, type Charge, type Stream } from "./subscriptions.ts";
 
 const tx = (merchant_name: string, amount: number, date: string): Charge => ({ merchant_name, name: merchant_name.toUpperCase(), amount, date });
 const s = (merchant_name: string, average_amount = 10, more: Partial<Stream> = {}): Stream => ({ merchant_name, average_amount, frequency: "MONTHLY", ...more });
@@ -19,6 +19,17 @@ const a = subscriptionAlerts(
 assert.deepEqual(a.map((x) => x.kind), ["price_hike", "duplicate", "duplicate"]);
 assert.deepEqual(a[1], { kind: "duplicate", group: "music", same: false, merchants: ["Spotify", "Apple Music"], monthly: 22.98 });
 assert.deepEqual(a[2], { kind: "duplicate", group: "Gym", same: true, merchants: ["Gym", "GYM"], monthly: 100 });
+
+// A card bill that grew is not a price rise, and there is nothing to cancel or downgrade.
+const cardBill = [tx("PC Financial Mastercard", 5381.5, "2026-06-21"), tx("PC Financial Mastercard", 5387.79, "2026-07-21"), tx("PC Financial Mastercard", 6783.87, "2026-08-21")];
+assert.deepEqual(subscriptionAlerts([s("PC Financial Mastercard", 6783.87)], cardBill), [], "no hike on a card payment");
+assert.deepEqual(subscriptionAlerts([s("PC Financial Mastercard", 6783.87, { pays_account_id: "acct" })], cardBill), [], "linked or not");
+assert.deepEqual(subscriptionAlerts([s("INTERNET BILL PAYMENT MASTERCARD", 700)], cardBill), [], "found by name");
+// A real bill still raises one.
+assert.equal(subscriptionAlerts([s("Netflix", 17.99)], netflix).length, 1);
+assert.equal(isBillPayment({ merchant_name: "Payment CIBC" }), true);
+assert.equal(isBillPayment({ merchant_name: "Netflix" }), false);
+assert.equal(isBillPayment({ merchant_name: "Netflix", pays_account_id: "acct" }), true, "the link decides");
 
 assert.equal(cancelUrl("NETFLIX.COM"), "https://www.netflix.com/cancelplan");
 assert.equal(cancelUrl("Touchstone Climbing"), null);

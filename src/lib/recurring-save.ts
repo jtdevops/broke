@@ -26,6 +26,8 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
   const ours = new Map(all.filter((s) => s.plaid_stream_id.startsWith(OURS)).map((s) => [s.plaid_stream_id, s]));
   const keyOf = (income: boolean, name: string) => `${income ? "in" : "out"}:${cleanName(name)}`;
   const covered = new Set(bank.map((s) => keyOf(s.is_income, s.merchant_name)));
+  // A bill you added yourself wins. The finder leaves that merchant alone, so one never doubles the other.
+  const byHand = new Set(all.filter((s) => s.status === "MANUAL").map((s) => cleanName(s.merchant_name)));
 
   // Plaid's predicted date can be in the past until the next charge posts: roll it forward on its own rhythm.
   for (const s of bank) {
@@ -42,7 +44,8 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
     .filter((f) => !covered.has(f.key))
     // Money in on a card is a payment from another account, not income. The paying stream is the one to keep,
     // and counting the payment as pay would put the next payday on the card's due date.
-    .filter((f) => !(f.is_income && typeOf.get(lastAccount.get(f.key) ?? "") === "credit"));
+    .filter((f) => !(f.is_income && typeOf.get(lastAccount.get(f.key) ?? "") === "credit"))
+    .filter((f) => !byHand.has(cleanName(f.merchant)));
 
   const seen = new Set<string>();
   for (const f of found) {
@@ -51,11 +54,15 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
     const fields = { merchant_name: f.merchant, frequency: f.frequency, average_amount: f.average, last_amount: f.last_amount, last_date: f.last_date,
       next_date: f.next_date, is_income: f.is_income, status: f.status, account_id: lastAccount.get(f.key) ?? null };
     // Existing: only the numbers change, so a category you picked or a stream you hid stays as you left it.
-    if (ours.has(id)) await db.from("recurring").update(fields).eq("id", ours.get(id)!.id);
+    // A stream you kept by hand stays KEPT: the numbers still update, the status does not.
+    const kept = ours.get(id)?.status === "KEPT";
+    if (ours.has(id)) await db.from("recurring").update(kept ? { ...fields, status: "KEPT" } : fields).eq("id", ours.get(id)!.id);
     else await db.from("recurring").insert({ user_id: userId, plaid_stream_id: id, ...fields, category_id: f.category ? catId.get(f.category) ?? null : null });
   }
   // Found before, not now (the charges stopped, or were deleted): ended, not deleted, so your choices on it stay.
-  const gone = [...ours.keys()].filter((id) => !seen.has(id));
-  if (gone.length) await db.from("recurring").update({ status: "TOMBSTONED" }).in("plaid_stream_id", gone);
+  // Kept by hand: never stopped, whatever the finder sees.
+  const gone = [...ours.keys()].filter((id) => !seen.has(id) && ours.get(id)!.status !== "KEPT");
+  // Stopped as well as hidden: everything that reads bills asks for active rows, so a stopped one cannot leak into a total.
+  if (gone.length) await db.from("recurring").update({ status: "TOMBSTONED", active: false }).in("plaid_stream_id", gone);
   return { found: found.length };
 }

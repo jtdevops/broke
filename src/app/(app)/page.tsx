@@ -15,6 +15,7 @@ import { categories, getUser, moneyByMonth, today, TXN_SELECT, withAccountNames,
 import { dateLabel, money0, monthStart, ymd } from "@/lib/format";
 import { deterministicMoves, ladder } from "@/lib/plan";
 import { myCashInsights } from "@/lib/cash";
+import { cardBillAmounts } from "@/lib/card-bills";
 import { myPlanFacts } from "@/lib/plan-facts";
 import { payGuess } from "@/lib/pay";
 import { moneyPicture } from "@/lib/steps";
@@ -50,10 +51,16 @@ async function UntilNextPay({ profile }: { profile: Record<string, unknown> }) {
   return (
     <section className="card p-5 space-y-3">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-sm text-muted">Until {dateLabel(s.payday, { month: "short", day: "numeric" })}</span>
+        <span className="text-sm text-muted">After everything due by {dateLabel(s.payday, { month: "short", day: "numeric" })}</span>
       </div>
-      <p className="text-2xl font-semibold tabular tracking-[-0.02em]">{money0(s.safe)}</p>
-      <p className="text-sm text-muted">{money0(s.cash)} in your {s.where}, minus what goes out before then.</p>
+      {/* The balance you will be left with, positive or negative. No advice, just the number. */}
+      <p className={`text-2xl font-semibold tabular tracking-[-0.02em] ${s.safe < 0 ? "text-bad" : ""}`}>{money0(s.safe)}</p>
+      <p className="text-sm text-muted">{money0(s.cash)} in your {s.where}, minus {money0(s.due)} going out before then.</p>
+      {s.onCardDue > 0 && (
+        <p className="text-xs text-muted">
+          Card charges due before then ({money0(s.onCardDue)}) are not counted here. They leave with your card bill.
+        </p>
+      )}
       {s.bills.length > 0 && (
         <ul className="space-y-2 text-sm">
           {s.bills.map((b) => (
@@ -95,13 +102,15 @@ export default async function Dashboard() {
   const checks = (fetchChecks(supabase, uid, day) as Promise<Checks>).catch(() => ({ rows: [], total: 0 })); // starts now, beside the queries below
 
   // Own rows only: an account a partner shares is on the Accounts page, not in your totals.
-  const [{ data: recent }, { data: accounts }, { data: noRate }, { data: bills }, rows, cats] = await Promise.all([
+  const [{ data: recent }, { data: accounts }, { data: noRate }, { data: bills }, rows, cats, cardAmounts] = await Promise.all([
     supabase.from("transactions").select(TXN_SELECT).eq("user_id", uid).order("date", { ascending: false }).order("id").limit(5),
     supabase.from("accounts").select("type, subtype, current_balance:home_balance, included").eq("user_id", uid),
     supabase.rpc("fx_missing"),
     supabase.from("recurring").select("id, merchant_name, logo_url, average_amount:home_average, next_date").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(4),
     moneyByMonth(supabase, ymd(monthStart(now))),
     categories(),
+    // A card payment's own statement, when it is linked to the card, beats its average.
+    cardBillAmounts(supabase, uid, day),
   ]);
 
   if (!accounts?.length) return <EmptyBank />;
@@ -175,14 +184,26 @@ export default async function Dashboard() {
           </div>
           {bills?.length ? (
             <ul className="space-y-2.5">
-              {bills.map((b) => (
-                <li key={b.id as string} className="flex items-center gap-3 text-sm">
-                  <Merchant name={b.merchant_name as string} logo={b.logo_url as string | null} />
-                  <span className="flex-1 min-w-0 truncate">{(b.merchant_name as string).replace(/\s*\(\s*\)\s*$/, "")}</span>
-                  <span className="text-muted shrink-0">{dateLabel(b.next_date as string, { month: "short", day: "numeric" })}</span>
-                  <span className="tabular shrink-0 w-16 text-right">{money0(Number(b.average_amount))}</span>
-                </li>
-              ))}
+              {bills.map((b) => {
+                const name = (b.merchant_name as string).replace(/\s*\(\s*\)\s*$/, "");
+                // The statement amount when the card is linked, else the typical charge.
+                const amount = cardAmounts.get(b.id as string) ?? Number(b.average_amount);
+                return (
+                  <li key={b.id as string}>
+                    <Link
+                      href={`/transactions?q=${encodeURIComponent(name)}`}
+                      title={`See every ${name} charge`}
+                      className="flex items-center gap-3 text-sm row-hover rounded-xl -mx-2 px-2 py-1"
+                    >
+                      <Merchant name={b.merchant_name as string} logo={b.logo_url as string | null} />
+                      <span className="flex-1 min-w-0 truncate">{name}</span>
+                      <span className="text-muted shrink-0">{dateLabel(b.next_date as string, { month: "short", day: "numeric" })}</span>
+                      <span className="tabular shrink-0 w-16 text-right">{money0(amount)}</span>
+                      <ChevronRight size={15} className="text-muted shrink-0" aria-hidden />
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           ) : <p className="text-sm text-muted">Nothing due in the next 2 weeks.</p>}
         </section>

@@ -14,7 +14,7 @@ import { validGoalPlan, type GoalPlan } from "@/lib/advice";
 import { isInterest } from "@/lib/debt";
 import { loadStreams } from "@/lib/llm/tools/subscriptions";
 import { ESSENTIAL_KEYS, type CardOffer, type Facts } from "@/lib/plan";
-import { cancelUrl, categoryOf, negotiable, subscriptionAlerts } from "@/lib/subscriptions";
+import { cancelUrl, categoryOf, isBillPayment, negotiable, subscriptionAlerts } from "@/lib/subscriptions";
 import { IRS, marginalRate, TAX_YEAR } from "@/lib/tax";
 
 type Profile = Record<string, unknown> & { country?: string; currency?: string; state?: string; match?: string; income?: string; age?: string; dependents?: string; filing?: string; work?: string; goals?: string[] };
@@ -56,7 +56,7 @@ export async function planFacts(supabase: SupabaseClient, userId: string, profil
   const [cash, { streams, txns: charges }, { data: rec }, months, txns, { data: cats }, room, cards, byMonth, { data: accts }, [taxTxns, { data: held }]] = await Promise.all([
     cash0 ?? cashInsights(supabase, profile, { userId, today }),
     loadStreams(supabase, userId),
-    supabase.from("recurring").select("merchant_name, frequency, average_amount:home_average, next_date, is_income, category:categories(key)").eq("user_id", userId).eq("active", true).neq("status", "TOMBSTONED"),
+    supabase.from("recurring").select("merchant_name, frequency, average_amount:home_average, next_date, is_income, pays_account_id, category:categories(key)").eq("user_id", userId).eq("active", true).neq("status", "TOMBSTONED"),
     moneyByMonth(supabase, since),
     allRows<Txn>((a, b) => supabase.from("transactions").select(TXN_SELECT).eq("user_id", userId).gte("date", since).order("id").range(a, b)),
     supabase.from("categories").select("id, label, key"),
@@ -73,16 +73,19 @@ export async function planFacts(supabase: SupabaseClient, userId: string, profil
       : Promise.resolve([[] as Txn[], { data: [] as unknown[] }] as const),
   ]);
 
-  const recurring = ((rec ?? []) as unknown as { merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; category: { key: string } | null }[]).filter((s) => !s.is_income);
+  const recurring = ((rec ?? []) as unknown as { merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; pays_account_id: string | null; category: { key: string } | null }[]).filter((s) => !s.is_income);
   const yearlyOf = (s: { frequency: string; average_amount: number }) => Number(s.average_amount) * (PER_YEAR[s.frequency] ?? 12);
   const bills: Facts["bills"] = recurring.map((s) => {
     const stream = streams.find((x) => x.merchant_name === s.merchant_name) ?? { merchant_name: s.merchant_name, average_amount: s.average_amount };
     const plaid = categoryOf(stream, charges);
+    // A card bill or a transfer has no price to raise and nothing to cancel, so it is not a subscription and is
+    // never offered a cancel link or a negotiation call.
+    const pay = isBillPayment(s);
     return {
       name: s.merchant_name, yearly: r2(yearlyOf(s)), frequency: s.frequency,
       cat: catOf(s.category?.key ?? PLAID_KEYS.find((k) => plaid?.includes(k))),
-      negotiable: negotiable(s.merchant_name, plaid), cancelUrl: cancelUrl(s.merchant_name), nextDate: s.next_date,
-      sub: !BILL_KEYS.includes(s.category?.key ?? ""),
+      negotiable: pay ? null : negotiable(s.merchant_name, plaid), cancelUrl: pay ? null : cancelUrl(s.merchant_name), nextDate: s.next_date,
+      sub: !pay && !BILL_KEYS.includes(s.category?.key ?? ""),
     };
   }).sort((a, b) => b.yearly - a.yearly);
 

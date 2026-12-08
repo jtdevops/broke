@@ -17,7 +17,8 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const start = addDays(today, -90);
   const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
-    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, is_income").eq("active", true).eq("user_id", uid),
+    // Two foreign keys point at accounts now, so each join names its constraint.
+    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, ends_on, is_income, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
     moneyByMonth(supabase, start),
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
@@ -25,7 +26,14 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   ]);
   const a = toHome((accts ?? []) as (Acct & { id: string; bank_balance: number | null })[]);
   // A linked card payment carries its own statement amount, so safe to spend and the month's bills use it.
-  const s = ((streams ?? []) as Stream[]).map((x) => ({ ...x, bill: bills.get(x.id ?? "") ?? null }));
+  // The account's kind comes along: a charge on a card is not money leaving the bank, the card bill is.
+  // PostgREST hands a many-to-one join back as an object, but types it as an array, so accept both.
+  type Joined = { account?: { type: string | null } | { type: string | null }[] | null; pays?: { type: string | null } | { type: string | null }[] | null };
+  const s = ((streams ?? []) as unknown as (Stream & Joined)[]).map((x) => {
+    const acc = Array.isArray(x.account) ? x.account[0] : x.account;
+    const pays = Array.isArray(x.pays) ? x.pays[0] : x.pays;
+    return { ...x, account_type: acc?.type ?? null, pays_type: pays?.type ?? null, bill: bills.get(x.id ?? "") ?? null };
+  });
 
   // Average monthly spend over the history we have, up to 90 days.
   const oldest = first?.[0]?.date ?? today;

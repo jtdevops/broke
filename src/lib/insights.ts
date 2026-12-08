@@ -3,7 +3,12 @@
 
 export type Acct = { type: string; subtype: string | null; current_balance: number | null; available_balance: number | null; included: boolean };
 // bill: the next payment worked out from a linked account (a card's own statement). Null or missing = use the average.
-export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null };
+export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null };
+// A charge on a credit card. It leaves the card, not the bank, and the card bill carries it later. Counting both
+// would take the same money out twice.
+export const onCredit = (s: Stream) => s.account_type === "credit";
+// Past its last day: the row still exists, but it no longer lands.
+export const ended = (s: Stream, d: string) => !!s.ends_on && d > s.ends_on;
 // What a bill is expected to cost: the linked statement when broke worked one out, else the average.
 export const streamAmount = (s: Stream) => (s.bill != null ? s.bill : Number(s.average_amount));
 
@@ -115,26 +120,41 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string, res
   const cash = cashBalance(accts);
   const next = streams.filter((s) => isPaycheck(s) && s.next_date && s.next_date >= today).map((s) => s.next_date!).sort()[0];
   const payday = next ?? addDays(today, 14);
-  const bills = streams
-    .filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday)
+  // Bills that leave the bank before the next pay. A card charge is left out: the card bill carries it instead.
+  const before = streams.filter((s) => !s.is_income && s.next_date && s.next_date >= today && s.next_date < payday && !ended(s, s.next_date));
+  const bills = before
+    .filter((s) => !onCredit(s))
+    .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: streamAmount(s) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const onCard = before
+    .filter(onCredit)
     .map((s) => ({ name: s.merchant_name, date: s.next_date!, amount: streamAmount(s) }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const freq = streams.find((s) => isPaycheck(s) && s.next_date === next)?.frequency;
   const gap = next && freq ? PAY_DAYS[freq] : undefined;
+  // A standing transfer you track as its own row already leaves the bank on its own date. Any reserve amount a row
+  // already covers steps aside, so the same money is never taken out twice. Matched by amount, not by "a row exists",
+  // because two rows can cover the transfer and the extra separately.
+  // A row that has ended no longer covers anything, so the set-aside takes over again on its own.
+  const savingsRows = streams.filter((s) => s.pays_type === "depository" && !(s.next_date && ended(s, s.next_date))).map((s) => streamAmount(s));
+  const covered = (amount?: number) => !!amount && savingsRows.some((a) => Math.abs(a - amount) < Math.max(1, amount * 0.02));
   const on = reserve.on === true;
-  const t = on && reserve.transfer?.amount ? reserve.transfer : null;
+  const t = on && reserve.transfer?.amount && !covered(reserve.transfer.amount) ? reserve.transfer : null;
   const transfers: { name: string; date: string; amount: number }[] = [];
   [gap ? addDays(payday, -gap) : null, payday].forEach((p, i) => {
     if (!p) return;
     const date = t ? transferDate(p, t) : p;
     if (i === 0 && date < today) return;
-    const extra = on && extraOn(date, reserve.extra) ? reserve.extra!.amount : 0;
+    const extra = on && extraOn(date, reserve.extra) && !covered(reserve.extra?.amount) ? reserve.extra!.amount : 0;
     const amount = (t ? t.amount : 0) + extra;
     if (amount > 0) transfers.push({ name: t && extra ? "Savings transfer and extra" : t ? "Savings transfer" : "Extra savings", date, amount });
   });
   const all = [...bills, ...transfers].sort((a, b) => a.date.localeCompare(b.date));
   const due = sum(all.map((b) => b.amount));
-  return { cash, current: cashCurrent(accts), ...cashWords(accts), payday, paydayGuessed: !next, bills: all, due, safe: cash - due, transfers };
+  return {
+    cash, current: cashCurrent(accts), ...cashWords(accts), payday, paydayGuessed: !next, bills: all, due, safe: cash - due, transfers,
+    onCard, onCardDue: sum(onCard.map((b) => b.amount)), // reported, not taken off: it goes out with the card bill
+  };
 }
 
 // Bills still due from today to the last day of the month. A weekly or every-two-weeks bill counts each time it lands.
@@ -142,8 +162,9 @@ const STEP_DAYS: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHL
 export function billsDueThisMonth(streams: Stream[], today: string) {
   const end = today.slice(0, 8) + String(new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate()).padStart(2, "0");
   const out: { name: string; date: string; amount: number }[] = [];
-  for (const s of streams.filter((s) => !s.is_income && s.next_date && s.next_date >= today))
-    for (let d = s.next_date!; d <= end; d = addDays(d, STEP_DAYS[s.frequency] ?? 99)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
+  for (const s of streams.filter((s) => !s.is_income && !onCredit(s) && s.next_date && s.next_date >= today))
+    // A row with a last day stops there instead of running to the end of the month.
+    for (let d = s.next_date!; d <= end && !ended(s, d); d = addDays(d, STEP_DAYS[s.frequency] ?? 99)) out.push({ name: s.merchant_name, date: d, amount: d === s.next_date ? streamAmount(s) : Number(s.average_amount) });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
@@ -155,7 +176,9 @@ export function leftThisMonth(o: { income: number | null; spend: number | null; 
   if (!o.income || o.income <= 0) return null;
   const days = new Date(Date.UTC(+o.today.slice(0, 4), +o.today.slice(5, 7), 0)).getUTCDate();
   const due = sum(billsDueThisMonth(o.streams, o.today).map((b) => b.amount));
-  const monthlyBills = sum(o.streams.filter((s) => !s.is_income).map((s) => (streamAmount(s) * (PER_YEAR[s.frequency] ?? 12)) / 12));
+  // Card charges are not a bank outflow: the card bill is. Counting both would double them.
+  // A row that has already ended is not part of a typical month.
+  const monthlyBills = sum(o.streams.filter((s) => !s.is_income && !onCredit(s) && !(s.ends_on && s.ends_on < o.today)).map((s) => (streamAmount(s) * (PER_YEAR[s.frequency] ?? 12)) / 12));
   const rest = (Math.max(0, (o.spend ?? 0) - monthlyBills) / days) * (days - +o.today.slice(8, 10));
   return { income: o.income, due, spent: o.spent, rest, left: o.income - due - o.spent - rest };
 }

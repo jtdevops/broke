@@ -88,7 +88,9 @@ export function findRecurring(rows: FindRow[], today: string): Found[] {
       key,
       merchant: last.name.trim(),
       frequency: every.frequency,
-      average: Math.round((amounts.reduce((s, a) => s + a, 0) / amounts.length) * 100) / 100,
+      // The middle charge, not the mean: one big one-off at the same merchant (a first visit, a repair) would
+      // otherwise set the amount for a year. The mean is still what the near() check above looks at.
+      average: Math.round(mid(amounts) * 100) / 100,
       last_amount: Math.abs(last.amount),
       last_date: last.date,
       next_date: nextAfter(last.date, every.frequency, today),

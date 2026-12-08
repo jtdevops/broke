@@ -1,7 +1,14 @@
 // Price hikes, overlapping services, cancel links and bill negotiation for recurring charges.
 // Pure: no "@/" imports, so subscriptions.test.ts runs with plain node.
 
-export type Stream = { id?: string; merchant_name: string; frequency?: string; average_amount: number; is_income?: boolean; active?: boolean };
+export type Stream = { id?: string; merchant_name: string; frequency?: string; average_amount: number; is_income?: boolean; active?: boolean; pays_account_id?: string | null };
+
+// A payment between your own accounts: a card bill, a transfer, an autopay to the card. There is nothing to cancel,
+// and a bigger amount is your own spending coming due, not a price rise. The link settles it; the name is a fallback
+// for rows that are not linked yet.
+const PAYMENT = /\bpayment\b|\btransfer\b|autopay|auto-pay|bill pay|pre-?authori[sz]ed|mastercard|\bvisa\b|amex|american express|credit card/i;
+export const isBillPayment = (s: { merchant_name: string; pays_account_id?: string | null }) =>
+  !!s.pays_account_id || PAYMENT.test(s.merchant_name);
 export type Charge = { merchant_name: string | null; name: string; amount: number; date: string; plaid_category?: string | null };
 export type Alert =
   | { kind: "price_hike"; merchant: string; from: number; to: number; date: string }
@@ -54,7 +61,8 @@ export function priceHike(s: Stream, txns: Charge[]) {
 }
 
 export function subscriptionAlerts(streams: Stream[], txns: Charge[]): Alert[] {
-  const live = streams.filter((s) => s.active !== false && !s.is_income);
+  // A card bill is not a subscription: it has no price to raise and nothing to cancel.
+  const live = streams.filter((s) => s.active !== false && !s.is_income && !isBillPayment(s));
   const alerts: Alert[] = [];
   for (const s of live) {
     const h = priceHike(s, txns);

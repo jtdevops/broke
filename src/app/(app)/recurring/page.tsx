@@ -4,9 +4,14 @@ import { AskButton } from "@/components/Assistant";
 import { BillAdvice, billName, CARD_NOTE, loadBills } from "@/components/BillsOnCards";
 import { Merchant } from "@/components/Merchant";
 import { CancelActions } from "@/components/CancelActions";
+import { AddBill } from "@/components/AddBill";
+import { SavingsTransfers } from "@/components/SavingsTransfers";
+import { KeepStream } from "@/components/KeepStream";
 import { PaysCard } from "@/components/PaysCard";
 import { RecurringToggle } from "@/components/RecurringToggle";
 import { cardBillAmounts } from "@/lib/card-bills";
+import { addDays } from "@/lib/insights";
+import { standingTransfers, type Acct as MoveAcct, type Txn as MoveTxn } from "@/lib/standing-transfers";
 import { SubscriptionAlerts } from "@/components/SubscriptionAlerts";
 import { allRows, getUser, today as userToday } from "@/lib/data";
 import { dayLabel, FREQ_LABEL, FREQ_PER_MONTH, money, plural, ymd } from "@/lib/format";
@@ -19,8 +24,10 @@ type Stream = {
   average_amount: number;
   last_date: string | null;
   next_date: string | null;
+  ends_on: string | null;
   is_income: boolean;
   active: boolean;
+  status: string | null;
   pays_account_id: string | null;
   category: { key: string; label: string; color: string; icon: string } | null;
 };
@@ -38,18 +45,21 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   // Own streams and charges only; a partner's shared recurring charges are not yours to pay or cancel.
   const { data, error } = await supabase
     .from("recurring")
-    .select("id, merchant_name, frequency, average_amount:home_average, last_date, next_date, is_income, active, pays_account_id, category:categories(key, label, color, icon)")
+    .select("id, merchant_name, frequency, average_amount:home_average, last_date, next_date, ends_on, is_income, active, status, pays_account_id, category:categories(key, label, color, icon)")
     .eq("user_id", uid)
-    .neq("status", "TOMBSTONED")
+    // Stopped streams stay in the list so they can be kept again; the Upcoming tab filters them out.
     .order("next_date", { ascending: true, nullsFirst: false });
   if (error) throw new Error(error.message);
   const streams = (data ?? []) as unknown as Stream[];
+  // A stopped stream is not a bill any more, so only the All recurring tab shows it, and totals leave it out.
+  const live = streams.filter((s) => s.status !== "TOMBSTONED");
+  const stopped = streams.filter((s) => s.status === "TOMBSTONED");
   if (!streams.length) {
     const { count } = await supabase.from("accounts").select("id", { count: "exact", head: true }).eq("user_id", uid).neq("type", "investment");
     if (!count) return <EmptyBank title="See your subscriptions and bills" body="Link a bank and broke finds charges that repeat, what they cost a month and when each is due." />;
   }
   const since = ymd(new Date(now.getTime() - 400 * 864e5));
-  const [cardBills, logoRows, txns, cardRows, cardAmounts] = await Promise.all([
+  const [cardBills, logoRows, txns, cardRows, cardAmounts, acctsRows] = await Promise.all([
     loadBills(),
     streams.length
       ? allRows<{ merchant_name: string | null; logo_url: string }>((f, t) =>
@@ -58,18 +68,35 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
     allRows<Charge>((f, t) => supabase.from("transactions").select("merchant_name, name, amount, date, plaid_category").eq("user_id", uid).gt("amount", 0).gte("date", since).order("id").range(f, t)),
     supabase.from("accounts").select("id, name, custom_name, mask").eq("user_id", uid).eq("type", "credit").order("name"),
     cardBillAmounts(supabase, uid, today),
+    supabase.from("accounts").select("id, name, custom_name, mask, type, subtype").eq("user_id", uid).eq("type", "depository").order("name"),
   ]);
+  // The accounts a bill can be paid from, named the way Accounts names them.
+  const deposit = (acctsRows.data ?? []) as { id: string; name: string; custom_name: string | null; type: string; subtype: string | null }[];
+  const payFrom = deposit.map((a) => ({ id: a.id, name: a.custom_name || a.name }));
   // The cards a payment can settle, named the way Accounts names them.
   const cards = ((cardRows.data ?? []) as { id: string; name: string; custom_name: string | null; mask: string | null }[])
     .map((c) => ({ id: c.id, name: c.custom_name || c.name }));
   const logos = new Map(logoRows.map((r) => [r.merchant_name, r.logo_url]));
-  const alerts = subscriptionAlerts(streams, txns);
+  const alerts = subscriptionAlerts(live, txns);
   const advice = new Map(cardBills.items.map((x) => [x.r.id, x]));
   const switchable = cardBills.items.filter((x) => x.gainMine >= 1);
   const cardGain = switchable.reduce((t, x) => t + x.gainMine, 0);
-  const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, all };
+  const ctx: RowCtx = { logos, txns, state: user?.user_metadata?.profile?.state, advice, money: cardBills.money, cards, bills: cardAmounts, all, accounts: payFrom, today };
 
-  const visible = streams.filter((s) => (all ? true : s.active && !s.is_income && (!s.next_date || s.next_date >= today)));
+  const visible = live.filter((s) => (all ? true : s.active && !s.is_income && (!s.next_date || (s.next_date >= today && (!s.ends_on || s.next_date <= s.ends_on)))));
+
+  // Money you move between your own accounts, on a rhythm. Only offered when it is news: a row already pointing at
+  // that account for that amount means you have tracked it.
+  const moveIds = deposit.map((a) => a.id);
+  const { data: moves } = moveIds.length > 1
+    ? await supabase.from("transactions").select("id, account_id, date, amount, name").in("account_id", moveIds).gte("date", addDays(today, -120))
+    : { data: [] };
+  const tracked = live.filter((s) => s.pays_account_id && moveIds.includes(s.pays_account_id));
+  const found = moveIds.length > 1
+    ? standingTransfers((moves ?? []) as MoveTxn[], deposit as MoveAcct[], today).filter(
+        (f) => !tracked.some((s) => s.pays_account_id === f.to_id && Math.abs(Number(s.average_amount) - f.amount) < Math.max(5, f.amount * 0.05)),
+      )
+    : [];
   const isBill = (s: Stream) => s.category?.key === "RENT_AND_UTILITIES" || s.category?.key === "LOAN_PAYMENTS";
   const subs = visible.filter((s) => !s.is_income && !isBill(s));
   const bills = visible.filter((s) => !s.is_income && isBill(s));
@@ -79,14 +106,36 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   return (
     <div className="grid grid-cols-1 gap-6 @5xl:grid-cols-[1.6fr_1fr] items-start">
       <div className="space-y-6">
-        <div className="pill-tabs">
-          <Link scroll={false} href="/recurring" className={`pill-tab !py-1 !px-3 ${all ? "" : "pill-tab-active"}`}>Upcoming</Link>
-          <Link scroll={false} href="/recurring?tab=all" className={`pill-tab !py-1 !px-3 ${all ? "pill-tab-active" : ""}`}>All recurring</Link>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="pill-tabs">
+            <Link scroll={false} href="/recurring" className={`pill-tab !py-1 !px-3 ${all ? "" : "pill-tab-active"}`}>Upcoming</Link>
+            <Link scroll={false} href="/recurring?tab=all" className={`pill-tab !py-1 !px-3 ${all ? "pill-tab-active" : ""}`}>All recurring</Link>
+          </div>
+          <AddBill accounts={payFrom} toAccounts={payFrom} today={today} />
         </div>
+        <SavingsTransfers found={found} />
         <SubscriptionAlerts alerts={alerts} />
         <Section ctx={ctx} title="Subscriptions" rows={subs} empty="You have no subscriptions yet. broke spots them after a charge repeats a few times." />
         <Section ctx={ctx} title="Bills & Utilities" rows={bills} empty="You have no bills & utilities yet." />
         {all && <Section ctx={ctx} title="Income" rows={income} empty="No recurring income found yet." />}
+        {all && !!stopped.length && (
+          <div className="space-y-3">
+            <div className="section-label px-1">Stopped</div>
+            <section className="card overflow-hidden">
+              {stopped.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-4 border-b border-line last:border-0 opacity-70">
+                  <Merchant name={s.merchant_name} logo={logos.get(s.merchant_name)} color={s.category?.color} icon={s.category?.icon} />
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate font-medium">{billName(s.merchant_name)}</div>
+                    <div className="text-xs text-muted">Stopped: broke has not seen this charge repeat. Keep it and it counts in your bills from now on.</div>
+                  </div>
+                  <span className="tabular text-muted">{money(s.average_amount)}</span>
+                  <KeepStream id={s.id} />
+                </div>
+              ))}
+            </section>
+          </div>
+        )}
       </div>
 
       <div className="space-y-6">
@@ -118,9 +167,10 @@ type RowCtx = {
   logos: Map<string | null, string>; txns: Charge[]; state?: string; all: boolean;
   advice: Map<string, Parameters<typeof BillAdvice>[0]["item"]>; money: (n: number) => string;
   cards: { id: string; name: string }[]; bills: Map<string, number>; // a linked card payment's statement amount
+  accounts: { id: string; name: string }[]; today: string; // for a bill you added yourself
 };
 
-function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money: money0, cards, bills, all } }: { title: string; rows: Stream[]; empty: string; ctx: RowCtx }) {
+function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money: money0, cards, bills, all, accounts, today } }: { title: string; rows: Stream[]; empty: string; ctx: RowCtx }) {
   return (
     <div className="space-y-3">
       <div className="section-label px-1">{title}</div>
@@ -134,7 +184,12 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                 <div className="text-xs text-muted">
                   {FREQ_LABEL[s.frequency] ?? s.frequency}
                   {s.next_date ? ` · next ${dayLabel(s.next_date)}` : s.last_date ? ` · last ${dayLabel(s.last_date)}` : ""}
+                  {s.ends_on ? ` · ends ${dayLabel(s.ends_on)}` : ""}
                 </div>
+                {(() => {
+                  const to = s.pays_account_id ? accounts.find((a) => a.id === s.pays_account_id)?.name : null;
+                  return to ? <div className="text-xs text-muted">Auto transfer to {to}</div> : null;
+                })()}
                 {advice.has(s.id) && <div className="mt-1"><BillAdvice item={advice.get(s.id)!} money={money0} /></div>}
               </div>
               <span className={`tabular font-medium ${s.is_income ? "text-good" : ""}`}>
@@ -144,6 +199,10 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
               <div className="flex flex-wrap gap-2 items-center justify-end basis-full @xl:basis-auto">
                 {!s.is_income && (!!s.pays_account_id || all || CARDISH.test(s.merchant_name)) && (
                   <PaysCard id={s.id} value={s.pays_account_id} cards={cards} />
+                )}
+                {s.status === "MANUAL" && (
+                  <AddBill accounts={accounts} toAccounts={accounts} today={today} trigger="row"
+                    bill={{ id: s.id, merchant_name: s.merchant_name, average_amount: s.average_amount, frequency: s.frequency, next_date: s.next_date, account_id: null, pays_account_id: s.pays_account_id, ends_on: s.ends_on }} />
                 )}
                 {!s.is_income && <CancelActions stream={s} kind={negotiable(s.merchant_name, categoryOf(s, txns))} state={state} />}
                 <RecurringToggle id={s.id} active={s.active} />

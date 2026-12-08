@@ -14,6 +14,13 @@ assert.equal(f[0].next_date, "2026-12-05");
 assert.equal(f[0].status, "MATURE");
 assert.equal(f[0].is_income, false);
 
+// One big one-off at the same merchant does not set the amount: 405 and 1,659 once each, then 217 every month.
+const barry = [405, 1659, 217, 217, 217, 217, 217, 217, 217, 217, 217, 217].map((amount, i) => ({
+  name: "DR. BARRY WHITE", date: new Date(Date.UTC(2025, 10 + i, 15)).toISOString().slice(0, 10), amount, category: "MEDICAL",
+}));
+f = findRecurring(barry, today);
+assert.equal(f[0].average, 217, "the middle charge, not the mean of 352.83");
+
 // Pay every 2 weeks, money in.
 const pay = [0, 14, 28, 42, 56].map((d) => ({ name: "Northwind Labs Payroll", date: new Date(Date.UTC(2026, 8, 4 + d)).toISOString().slice(0, 10), amount: -2150, category: "INCOME" }));
 f = findRecurring(pay, today);
