@@ -106,10 +106,10 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
         tags={tags}
       />
 
-      <div className="flex flex-wrap justify-between gap-2 px-1 text-sm text-muted">
+      <div className="flex flex-col gap-2 px-1 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
         <span>{plural(count ?? 0, "transaction")}{count && count > txns.length ? `, showing ${txns.length}` : ""}</span>
-        <span className="flex items-center gap-4">
-          {!!txns.length && <span className="tabular" title="Your own accounts, without transfers and hidden transactions">{shared ? "Yours: " : ""}{money(out)} out · <span className="text-good">{money(inn)} in</span></span>}
+        <span className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {!!txns.length && <span className="tabular whitespace-nowrap" title="Your own accounts, without transfers and hidden transactions">{shared ? "Yours: " : ""}{money(out)} out · <span className="text-good">{money(inn)} in</span></span>}
           <AddTransaction accounts={own} cats={cats} allTags={tags} />
           <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} />
           <Link href="/transactions/rules" className="text-ink underline underline-offset-2 hover:opacity-70">Rules</Link>

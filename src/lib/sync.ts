@@ -31,6 +31,11 @@ async function syncPlaid(item: PlaidItem) {
     catId.get(categoryKey(pfc)) ?? catId.get("OTHER") ?? null;
 
   const { data: acct } = await plaid.accountsGet({ access_token: item.access_token });
+  // A subtype the owner chose wins over the bank's: a savings account the bank calls checking stays savings.
+  const { data: mine } = await db.from("accounts").select("plaid_account_id, subtype, subtype_locked")
+    .eq("user_id", item.user_id).in("plaid_account_id", acct.accounts.map((a) => a.account_id));
+  const locked = new Map(((mine ?? []) as { plaid_account_id: string; subtype: string | null; subtype_locked: boolean }[])
+    .filter((x) => x.subtype_locked).map((x) => [x.plaid_account_id, x.subtype]));
   const { data: savedAccounts, error: acctErr } = await db
     .from("accounts")
     .upsert(
@@ -42,7 +47,7 @@ async function syncPlaid(item: PlaidItem) {
         official_name: a.official_name,
         mask: a.mask,
         type: a.type,
-        subtype: a.subtype,
+        subtype: locked.get(a.account_id) ?? a.subtype,
         current_balance: a.balances.current,
         available_balance: a.balances.available,
         credit_limit: a.balances.limit,

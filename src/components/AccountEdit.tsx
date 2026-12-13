@@ -61,7 +61,8 @@ export function AccountEdit({ id, name, bankName, type, manual, billCutoffDay = 
     };
     if (kind !== type) patch.type_override = kind;
     if (cur !== (currency ?? "")) patch.currency = cur || null;
-    if (sub !== (subtype ?? "")) patch.subtype = sub;
+    // Choosing the subtype is a decision about the account, so a later sync must not undo it.
+    if (sub !== (subtype ?? "")) Object.assign(patch, { subtype: sub, subtype_locked: true });
     // RLS blocks with 0 rows, not an error.
     const { data, error } = await createClient().from("accounts").update(patch).eq("id", id).select("id");
     setBusy(false);

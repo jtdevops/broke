@@ -147,7 +147,8 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
         <div className="flex items-center gap-3">
           <Merchant name={name} logo={t.logo_url} color={cat?.color} icon={cat?.icon} />
           <div className="min-w-0">
-            <div className="truncate max-w-28 @md:max-w-48 @2xl:max-w-72">{name}</div>
+            {/* The cell has the room; a 112px cap made every merchant look cut off on a phone. */}
+            <div className="truncate max-w-[44vw] @md:max-w-48 @2xl:max-w-72">{name}</div>
             {to && <div className="text-xs text-muted">To {to}</div>}
             {(t.pending || t.manual) && <div className="text-xs text-muted">{t.pending ? "Pending" : mine ? "Added by you" : `Added by ${t.account?.owner_label}`}</div>}
             {rec && <div className="text-xs text-muted">Recurring · {money(Number(rec.average_amount))}</div>}

@@ -94,7 +94,8 @@ export default async function Accounts() {
           {[
             ["Assets", assets, ""],
             ["Debts", debts, "text-bad"],
-            ["Net worth", assets - debts, ""],
+            // Debts arrive signed (a card balance is negative), so take the size of the debt off the assets.
+            ["Net worth", assets - Math.abs(debts), ""],
           ].map(([label, v, cls]) => (
             <div key={label as string} className="px-6 py-4 @md:py-6">
               <div className="section-label">{label}</div>
@@ -117,7 +118,7 @@ export default async function Accounts() {
             <section className="card overflow-hidden">
               {rows.map((a) => (
                 <div key={a.id} className={`border-b border-line last:border-0 ${a.included ? "" : "opacity-50"}`}>
-                <div className="row-hover flex items-center gap-4 px-6 py-4">
+                <div className="row-hover flex items-center gap-3 px-4 py-4 @2xl:gap-4 @2xl:px-6">
                   {(() => {
                     const card = a.type === "credit" ? ownedCards([a])[0] : undefined;
                     if (card) return <CardArt card={card} w="w-14" />;
@@ -125,7 +126,8 @@ export default async function Accounts() {
                     return <span className="size-9 rounded-full bg-canvas grid place-items-center shrink-0"><RowIcon size={17} strokeWidth={1.6} aria-hidden /></span>;
                   })()}
                   <div className="flex-1 min-w-0">
-                    <Link href={`/transactions?account=${a.id}`} className="block truncate hover:underline" title="View this account's transactions">{a.custom_name || a.name} <span className="text-muted">{a.mask ? `··${a.mask}` : ""}</span></Link>
+                    {/* Two lines on a phone: "No Fee Chequing…" names nothing, "No Fee Chequing / Account (2671)" does. */}
+                    <Link href={`/transactions?account=${a.id}`} className="line-clamp-2 hover:underline @2xl:block @2xl:truncate" title="View this account's transactions">{a.custom_name || a.name} <span className="text-muted">{a.mask ? `··${a.mask}` : ""}</span></Link>
                     <div className="text-xs text-muted">{a.item.institution_name}{a.subtype ? ` · ${subtypeLabel(a.subtype)}` : ""}</div>
                   </div>
                   <span className="tabular font-medium">{money(a.current_balance, a.currency)}</span>

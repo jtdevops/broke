@@ -50,7 +50,9 @@ export function MonthBars({ bars }: { bars: Bar[] }) {
         <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-sm" style={{ background: "var(--chart)" }} />Expenses</span>
       </div>
     </div>
-    <div className={`flex items-end h-44 ${bars.length > 8 ? "gap-1 @lg:gap-2" : "gap-3 @lg:gap-6"}`} onPointerLeave={() => setHover(null)}>
+    {/* Twelve months on a phone: the per-month net and the roomy labels were forcing the row wider than the screen
+        (526px on a 390px phone), so they shrink here and the bars still all fit. */}
+    <div className={`flex items-end h-44 ${bars.length > 8 ? "gap-0.5 @md:gap-1 @lg:gap-2" : "gap-1 @md:gap-3 @lg:gap-6"}`} onPointerLeave={() => setHover(null)}>
       {bars.map((b) => {
         const lit = hover ? hover === b.key : b.active;
         const dim = hover && hover !== b.key;
@@ -64,7 +66,7 @@ export function MonthBars({ bars }: { bars: Bar[] }) {
             aria-label={`${b.label}: ${money(b.income)} in, ${money(b.v)} out`}
             className="group relative flex-1 flex flex-col items-center gap-2 h-full justify-end rounded-xl"
           >
-            <span data-val className={`text-[10px] @lg:text-[11px] tabular whitespace-nowrap transition-colors duration-150 ${b.income - b.v < 0 ? "text-bad" : lit ? "text-ink font-medium" : "text-muted"}`}>{b.v || b.income ? `${b.income - b.v < 0 ? "-" : "+"}${money0(Math.abs(b.income - b.v))}` : ""}</span>
+            <span data-val className={`hidden @md:block text-[11px] tabular whitespace-nowrap transition-colors duration-150 ${b.income - b.v < 0 ? "text-bad" : lit ? "text-ink font-medium" : "text-muted"}`}>{b.v || b.income ? `${b.income - b.v < 0 ? "-" : "+"}${money0(Math.abs(b.income - b.v))}` : ""}</span>
             <div className="w-full max-w-16 flex-1 flex items-end gap-0.5">
               <div
                 data-in
@@ -82,7 +84,7 @@ export function MonthBars({ bars }: { bars: Bar[] }) {
                 }}
               />
             </div>
-            <span className={`text-xs px-2 py-0.5 rounded-md transition-colors duration-150 ${b.active ? "bg-ink text-on-ink" : lit ? "bg-canvas text-ink" : "text-muted"}`}>{b.label}</span>
+            <span className={`text-[10px] px-1 @md:text-xs @md:px-2 py-0.5 rounded-md transition-colors duration-150 ${b.active ? "bg-ink text-on-ink" : lit ? "bg-canvas text-ink" : "text-muted"}`}>{b.label}</span>
             {hover === b.key && (b.v > 0 || b.income > 0) && (
               <span className="absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap bg-ink text-on-ink text-[11px] rounded-lg px-2.5 py-1 shadow-lg pointer-events-none z-10">
                 {money0(b.income)} in · {money0(b.v)} out

@@ -76,7 +76,8 @@ export function SectionTabs({ cards = true }: { cards?: boolean }) {
   const tabs = tabsOf(path)?.filter((t) => cards || t.href !== "/cards");
   if (!tabs) return null;
   return (
-    <nav data-tabs aria-label="Related pages" className="pill-tabs mb-6 max-w-full overflow-x-auto">
+    // Scrolls when it must, but the pills are a touch smaller on a phone so four usually fit and nothing looks cut off.
+    <nav data-tabs aria-label="Related pages" className="pill-tabs mb-6 max-w-full overflow-x-auto [&>a]:px-3 [&>a]:text-[13px] sm:[&>a]:px-4 sm:[&>a]:text-sm">
       {tabs.map((t) => (
         <Link key={t.href} href={t.href} prefetch aria-current={under(path, t.href) ? "page" : undefined} className={`pill-tab whitespace-nowrap ${under(path, t.href) ? "pill-tab-active" : ""}`}>
           {t.label}

@@ -52,10 +52,13 @@ export function SavingsTransfers({ found }: { found: Standing[] }) {
       <div className="text-sm text-muted">Money you move between your own accounts</div>
       <ul className="space-y-2 text-sm">
         {found.map((f) => (
-          <li key={`${f.from_id}-${f.to_id}-${f.amount}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <span className="flex-1 min-w-0 tabular">{money(f.amount)} to {f.to_name}</span>
-            <span className="text-muted">{SAY_GAP[f.gap] ?? `every ${f.gap} days`}</span>
-            <span className="text-muted">{f.count} times, next {dayLabel(f.next)}</span>
+          <li key={`${f.from_id}-${f.to_id}-${f.amount}`} className="space-y-0.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="tabular font-medium">{money(f.amount)}</span>
+              <span className="shrink-0 text-muted">{SAY_GAP[f.gap] ?? `every ${f.gap} days`}</span>
+            </div>
+            <div className="truncate">to {f.to_name}</div>
+            <div className="text-xs text-muted">{f.count} times, next {dayLabel(f.next)}</div>
           </li>
         ))}
       </ul>

@@ -117,12 +117,12 @@ export default async function Cycle() {
         </div>
         {c.bands.map((b) => (
           <div key={b.start} className="border-b border-line last:border-0">
-            <div className="flex items-baseline justify-between gap-3 px-6 py-2 bg-canvas/60">
-              <span className="section-label">{b.label} · {dayLabel(b.start)} to {dayLabel(b.end)}</span>
-              <span className="text-xs text-muted tabular">{b.rows.length ? `${money(b.income)} in, ${money(b.out)} out` : "nothing due"}</span>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 @2xl:px-6 py-2 bg-canvas/60">
+              <span className="section-label">{b.label} · {dayLabel(b.start)} – {dayLabel(b.end)}</span>
+              <span className="ml-auto whitespace-nowrap text-xs text-muted tabular">{b.rows.length ? `${money(b.income)} in, ${money(b.out)} out` : "nothing due"}</span>
             </div>
             {b.rows.map((r) => (
-              <div key={`${r.date}-${r.name}-${r.amount}`} className={`flex items-center justify-between gap-3 px-6 py-2 text-sm ${r.kind === "skipped" ? "opacity-50" : ""}`}>
+              <div key={`${r.date}-${r.name}-${r.amount}`} className={`flex items-center justify-between gap-3 px-4 @2xl:px-6 py-2 text-sm ${r.kind === "skipped" ? "opacity-50" : ""}`}>
                 <span className="flex-1 min-w-0 truncate">
                   {r.name}
                   <span className="text-xs text-muted"> · {dayLabel(r.date)}</span>
@@ -133,7 +133,7 @@ export default async function Cycle() {
                 <span className={`tabular ${r.kind === "pay" ? "text-good" : ""} ${r.kind === "skipped" ? "text-muted line-through" : ""}`}>{r.kind === "pay" ? "+" : "-"}{money(r.amount)}</span>
               </div>
             ))}
-            <div className="flex items-center justify-between gap-3 px-6 py-2 border-t border-line text-xs">
+            <div className="flex items-center justify-between gap-3 px-4 @2xl:px-6 py-2 border-t border-line text-xs">
               <span className="text-muted">Left after this week</span>
               <span className={`tabular font-medium ${b.after < 0 ? "text-bad" : ""}`}>{money(b.after)}</span>
             </div>
