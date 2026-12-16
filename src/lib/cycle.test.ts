@@ -1,6 +1,6 @@
 // Run: node src/lib/cycle.test.ts
 import assert from "node:assert/strict";
-import { addMonths, bands, monthBands, nextOnDay, payCycle, perPay, type Ev } from "./cycle.ts";
+import { addMonths, bands, monthBands, nextOnDay, payCycle, perPay, previousOccurrence, type Ev } from "./cycle.ts";
 
 // The four weeks of a month, with the last one running to the end of the month.
 let b = monthBands("2026-12");
@@ -79,4 +79,14 @@ assert.equal(p.length, 2);
 assert.deepEqual([p[0].income, p[0].bills, p[0].left], [2000, 300, 1700]);
 assert.equal(p[1].bills, 1800);
 assert.equal(p[1].next, "2026-12-31", "the last period runs to the end of the window");
+assert.deepEqual(p[0].items.map((e) => e.name), ["Pay", "Bill"]);
+assert.deepEqual(p[1].items.map((e) => e.name), ["Pay", "Card"]);
 console.log("perPay ok");
+
+// The pay you are in began on the last pay date before today.
+assert.equal(previousOccurrence("2026-12-18", "BIWEEKLY", "2026-12-16"), "2026-12-04");
+assert.equal(previousOccurrence("2026-12-18", "BIWEEKLY", "2026-12-05"), "2026-12-04");
+assert.equal(previousOccurrence("2026-12-18", "BIWEEKLY", "2026-12-04"), "2026-11-20");
+assert.equal(previousOccurrence("2027-01-05", "MONTHLY", "2026-12-16"), "2026-12-05");
+assert.equal(previousOccurrence("2026-12-18", "MANUAL", "2026-12-16"), null);
+console.log("previousOccurrence ok");

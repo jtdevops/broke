@@ -3,6 +3,7 @@
 import { getUser, today as userToday } from "@/lib/data";
 import { statementPeriod } from "@/lib/card-bill";
 import { reconcileStatement, isCardPayment, type StmtTxn } from "@/lib/card-statement";
+import { reconcilePastCardStatements, type AutoReconcileResult } from "@/lib/card-statement-sync";
 import { loadRecurringAmounts, type AmountDetail } from "@/lib/recurring-amount-server";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -71,6 +72,43 @@ export async function getCardStatementForm(accountId: string, nextDate: string):
   const period = statementPeriod(nextDate, acct.bill_cutoff_day ?? 0);
   if (!period) throw new Error("Set a bill cut-off day on this card first");
   return loadForm(accountId, period.start, period.end);
+}
+
+export type PastStatement = { periodStart: string; periodEnd: string; balance: number; source: string };
+
+/** The statement form for one chosen period (used to open a past statement from the list). */
+export async function getCardStatementPeriod(accountId: string, start: string, end: string): Promise<StatementForm> {
+  if (!DAY.test(start) || !DAY.test(end) || start > end) throw new Error("Choose a valid statement period");
+  return loadForm(accountId, start, end);
+}
+
+/** Statements already stored for a card, newest period first. */
+export async function listCardStatements(accountId: string): Promise<PastStatement[]> {
+  const { supabase, user } = await getUser();
+  if (!user) throw new Error("Not signed in");
+  const { data } = await supabase.from("card_statements")
+    .select("period_start, period_end, statement_balance, source")
+    .eq("user_id", user.id).eq("account_id", accountId)
+    .order("period_start", { ascending: false }).limit(60);
+  return ((data ?? []) as { period_start: string; period_end: string; statement_balance: number; source: string | null }[])
+    .map((s) => ({ periodStart: s.period_start, periodEnd: s.period_end, balance: Number(s.statement_balance), source: s.source ?? "manual" }));
+}
+
+/** Work out past statements from the card payments already imported (sync, linking, or the button). */
+export async function reconcileCardHistory(recurringId?: string): Promise<AutoReconcileResult> {
+  const { supabase, user } = await getUser();
+  if (!user) throw new Error("Not signed in");
+  return reconcilePastCardStatements(supabase, user.id, { recurringId });
+}
+
+/** Link a payment row to the card it settles; a newly linked card gets its past statements reconciled at once. */
+export async function linkCardPayment(recurringId: string, cardId: string | null): Promise<AutoReconcileResult | null> {
+  const { supabase, user } = await getUser();
+  if (!user) throw new Error("Not signed in");
+  const { data, error } = await supabase.from("recurring").update({ pays_account_id: cardId || null }).eq("id", recurringId).eq("user_id", user.id).select("id");
+  if (error || !data?.length) throw new Error(error?.message ?? "Couldn't save that. Try again.");
+  if (!cardId) return null;
+  return reconcilePastCardStatements(supabase, user.id, { recurringId });
 }
 
 /** Save the actual statement balance for a period, work out the edge transactions that make it add up, and store them. */

@@ -233,7 +233,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                   <PaysCard id={s.id} value={s.pays_account_id} cards={cards} />
                 )}
                 {!s.is_income && s.pays_account_id && cards.some((c) => c.id === s.pays_account_id) && s.next_date && (
-                  <CardStatementButton cardId={s.pays_account_id} cardName={cards.find((c) => c.id === s.pays_account_id)!.name} nextDate={s.next_date} />
+                  <CardStatementButton cardId={s.pays_account_id} cardName={cards.find((c) => c.id === s.pays_account_id)!.name} nextDate={s.next_date} recurringId={s.id} />
                 )}
                 {s.status === "MANUAL" && (
                   <AddBill accounts={accounts} toAccounts={accounts} today={today} trigger="row"

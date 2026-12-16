@@ -3,7 +3,10 @@
 // Pure: no "@/", so `node src/lib/cycle.test.ts` runs it directly.
 
 // skipped: a bill that would have landed but is inside a skipped stretch. It shows in the week and moves nothing.
-export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped" };
+// posted: an elapsed row whose date, name and amount came from the real bank transaction instead of the forecast.
+// bucket: the forecast date of a posted row (a bill can post a day or two before payday and still belongs to this
+// period), so perPay places the row with its period while the row shows its real date.
+export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped"; account_id?: string | null; posted?: boolean; bucket?: string };
 export type Band = { label: string; start: string; end: string; month: string };
 export type Filled = Band & { rows: Ev[]; out: number; income: number; after: number };
 
@@ -71,6 +74,41 @@ export function addMonths(iso: string, n: number): string {
   return ymd(y, m, Math.min(Number(iso.slice(8, 10)), lastDay(y, m)));
 }
 
+// One occurrence back (or forward) for a row's frequency, by days or by calendar month.
+function stepDate(iso: string, frequency: string, dir: 1 | -1): string | null {
+  const dayStep = frequency === "WEEKLY" ? 7 : frequency === "BIWEEKLY" || frequency === "SEMI_MONTHLY" ? 14 : 0;
+  const monthStep = frequency === "MONTHLY" ? 1 : frequency === "QUARTERLY" ? 3 : frequency === "ANNUALLY" ? 12 : 0;
+  if (dayStep) return new Date(Date.parse(`${iso}T00:00:00Z`) + dir * dayStep * 864e5).toISOString().slice(0, 10);
+  if (monthStep) return addMonths(iso, dir * monthStep);
+  return null;
+}
+
+/**
+ * The latest occurrence before `today` for a repeating row anchored on `nextDate` (which is on or after today
+ * after a sync). Null when the frequency does not repeat on a fixed rhythm.
+ */
+export function previousOccurrence(nextDate: string, frequency: string, today: string): string | null {
+  const first = stepDate(nextDate, frequency, -1);
+  if (first == null) return null;
+  if (nextDate >= today) {
+    let d = nextDate;
+    let prev = first;
+    for (let i = 0; i < 500 && prev >= today; i++) {
+      d = prev;
+      prev = stepDate(d, frequency, -1)!;
+    }
+    return prev;
+  }
+  // Anchored in the past: step forward to the last one before today.
+  let d = nextDate;
+  for (let i = 0; i < 500; i++) {
+    const nx = stepDate(d, frequency, 1);
+    if (nx == null || nx >= today) return d;
+    d = nx;
+  }
+  return d;
+}
+
 /**
  * The month ahead: every event placed in its week band, a running balance after each week, and the
  * lowest point. `short` is money that has to come from savings; `spare` is what is left at the low point.
@@ -110,14 +148,20 @@ export function payCycle(cash: number, events: Ev[], from: string, to: string) {
 }
 
 // What each pay period has to carry: income in it, bills in it, savings put aside, and what is left.
-export type Period = { pay: string; next: string; income: number; bills: number; savings: number; left: number };
+// items are the exact events that make those totals, in date order (a pay before a bill on the same day).
+export type Period = { pay: string; next: string; income: number; bills: number; savings: number; left: number; items: Ev[] };
 export function perPay(events: Ev[], pays: string[], to: string): Period[] {
   const sorted = [...new Set(pays.filter((p) => p <= to))].sort();
   return sorted.map((pay, i) => {
     const next = sorted[i + 1] ?? to;
-    const inside = events.filter((e) => e.date >= pay && e.date < next);
+    const inside = events.filter((e) => {
+      const d = e.bucket ?? e.date;
+      return d >= pay && d < next;
+    });
+    const items = [...inside].sort((x, y) => x.date.localeCompare(y.date) || (y.kind === "pay" ? 1 : 0) - (x.kind === "pay" ? 1 : 0));
     const income = inside.filter((e) => e.kind === "pay").reduce((s, e) => s + e.amount, 0);
-    const bills = inside.filter((e) => e.kind !== "pay").reduce((s, e) => s + e.amount, 0);
-    return { pay, next, income, bills, savings: 0, left: income - bills };
+    // A skipped bill keeps its row but moves no money, so it is listed and left out of the total.
+    const bills = inside.filter((e) => e.kind !== "pay" && e.kind !== "skipped").reduce((s, e) => s + e.amount, 0);
+    return { pay, next, income, bills, savings: 0, left: income - bills, items };
   });
 }

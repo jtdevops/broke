@@ -8,6 +8,7 @@ import { Modal } from "@/components/Modal";
 import { toast } from "@/components/Toast";
 import { addMonths, nextOnDay } from "@/lib/cycle";
 import { addDays } from "@/lib/insights";
+import { reconcileCardHistory } from "@/app/(app)/recurring/actions";
 import { createClient } from "@/utils/supabase/client";
 
 const FREQ = [
@@ -94,6 +95,8 @@ export function AddBill({ accounts, toAccounts = [], bill, today, trigger = "but
     }
     setBusy(false);
     if (error) return setErr(/permission|pays_account_id|manual/i.test(error.message) ? "This needs a database update. Open Setup to run it." : "Couldn't save that. Try again.");
+    // A bill that pays a card can reconcile the card's past statements from the payments already imported.
+    if (to) reconcileCardHistory().catch(() => undefined);
     close();
     toast(bill ? "Bill saved" : `${name.trim()} added`);
     router.refresh();

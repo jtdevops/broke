@@ -1,5 +1,6 @@
 import { saveFoundRecurring } from "@/lib/recurring-save";
 import { saveRefunds } from "@/lib/refunds-save";
+import { reconcilePastCardStatements } from "@/lib/card-statement-sync";
 import { NextResponse } from "next/server";
 import { plaidError } from "@/lib/plaid";
 import { ITEM_COLS, syncItem } from "@/lib/sync";
@@ -39,5 +40,7 @@ export async function POST() {
   // broke's own recurring finder, over every account (Plaid's misses, feeds, imported statements).
   await saveFoundRecurring(user.id).catch((e) => console.error("[broke] recurring:", e instanceof Error ? e.message : e));
   await saveRefunds(user.id).catch((e) => console.error("[broke] refunds:", e instanceof Error ? e.message : e));
+  // Past card payments settle statements; reconcile those old periods so only the current one stays open.
+  await reconcilePastCardStatements(supabase, user.id).catch((e) => console.error("[broke] card statements:", e instanceof Error ? e.message : e));
   return NextResponse.json({ ok: true, results });
 }

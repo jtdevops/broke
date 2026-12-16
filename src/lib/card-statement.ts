@@ -1,5 +1,6 @@
 // Reconcile a card statement's actual balance with its transactions by choosing which transactions count.
 // Pure: `node src/lib/card-statement.test.ts` runs it directly.
+import { statementPeriod } from "./card-bill.ts";
 export type StmtTxn = { id: string; date: string; amount: number; name: string | null };
 export type StatementChoice = { id: string; included: boolean };
 
@@ -128,4 +129,30 @@ export function statementSum(rows: StmtTxn[], start: string, end: string, choice
     return pick.has(r.id) ? pick.get(r.id)! : byDate;
   });
   return Math.round(set.reduce((s, r) => s + Math.round(r.amount * 100), 0)) / 100;
+}
+
+// A card payment, in the card's currency and positive. Its date decides which statement it settled.
+export type CardPaymentPaid = { id: string; date: string; amount: number };
+export type PaidStatement = { txnId: string; paidOn: string; periodStart: string; periodEnd: string; balance: number };
+
+/**
+ * The statements that past card payments settled: each payment on `date` pays the statement that closed on the
+ * card's cut-off day on or before it, and that payment's amount is the statement balance. Two payments inside
+ * one period keep the later one (a scheduled payment, or an extra one on top of it).
+ */
+export function statementsFromPayments(payments: CardPaymentPaid[], cutoffDay: number): PaidStatement[] {
+  const byPeriod = new Map<string, PaidStatement>();
+  for (const p of payments) {
+    if (!(p.amount > 0)) continue;
+    const period = statementPeriod(p.date, cutoffDay);
+    if (!period) continue;
+    const key = `${period.start}|${period.end}`;
+    const prev = byPeriod.get(key);
+    if (prev && p.date <= prev.paidOn) continue;
+    byPeriod.set(key, {
+      txnId: p.id, paidOn: p.date, periodStart: period.start, periodEnd: period.end,
+      balance: Math.round(p.amount * 100) / 100,
+    });
+  }
+  return [...byPeriod.values()].sort((a, b) => b.periodStart.localeCompare(a.periodStart));
 }

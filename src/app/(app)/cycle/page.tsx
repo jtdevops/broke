@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { EmptyBank } from "@/components/EmptyBank";
 import { cashInsights } from "@/lib/cash";
-import { addMonths, payCycle, perPay, type Ev } from "@/lib/cycle";
+import { addMonths, payCycle, perPay, previousOccurrence, type Ev } from "@/lib/cycle";
 import { checkingForecast, type FStream } from "@/lib/forecast";
 import { WeeklyForecast } from "@/components/WeeklyForecast";
+import { PayPeriods } from "@/components/PayPeriods";
+import { CheckingMonths, type MonthGroup } from "@/components/CheckingMonths";
+import { consolidateEarlier, type PostedTxn } from "@/lib/posted-match";
 import { getUser, today as userToday } from "@/lib/data";
 import { dayLabel, money, money0, ymd } from "@/lib/format";
 import { activeReserve, addDays, extraOn, isPaycheck, paused, streamAmount, transferDate, type Reserve } from "@/lib/insights";
@@ -12,8 +15,9 @@ import { activeReserve, addDays, extraOn, isPaycheck, paused, streamAmount, tran
 const DAY_STEP: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHLY: 15 };
 const MONTH_STEP: Record<string, number> = { MONTHLY: 1, QUARTERLY: 3, ANNUALLY: 12 };
 
-// Every date a repeating row lands on, from its next date to the end of the window.
-function occurrences(first: string, frequency: string, today: string, until: string, ends?: string | null) {
+// Every date a repeating row lands on, from its next date to the end of the window. `from` may be earlier than
+// today, so a pay period that is already under way keeps its already-dated items.
+function occurrences(first: string, frequency: string, from: string, until: string, ends?: string | null) {
   const out: string[] = [];
   const days = DAY_STEP[frequency];
   const months = MONTH_STEP[frequency];
@@ -21,7 +25,7 @@ function occurrences(first: string, frequency: string, today: string, until: str
   const stop = ends && ends < until ? ends : until;
   let d = first;
   for (let i = 0; i < 40 && d <= stop; i++) {
-    if (d >= today) out.push(d);
+    if (d >= from) out.push(d);
     if (days) d = addDays(d, days);
     else if (months) d = addMonths(d, months);
     else break;
@@ -37,7 +41,7 @@ export default async function Cycle() {
   const now = await userToday();
   const today = ymd(now);
   const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 0)).toISOString().slice(0, 10);
-  const profile = (user!.user_metadata?.profile ?? {}) as { match?: string; income?: string; reserve?: Reserve; forecast?: { weekStart?: number; weeks?: number; accountId?: string } };
+  const profile = (user!.user_metadata?.profile ?? {}) as { match?: string; income?: string; reserve?: Reserve; forecast?: { weekStart?: number; weeks?: number; accountId?: string; months?: number } };
   const { safe: { cash }, streams } = await cashInsights(supabase, profile, { userId: user!.id, today });
   const { data: depRows } = await supabase.from("accounts")
     .select("id, name, custom_name, type, subtype, included, bal:home_balance").eq("user_id", user!.id).eq("type", "depository").order("name");
@@ -53,12 +57,34 @@ export default async function Cycle() {
     : [];
 
   const events: Ev[] = [];
+  // Start one pay back, so Pay to pay also shows the period you are in now (its pay and the bills that have
+  // already landed in it). The running balance below still starts from today forward.
+  const prevPay = streams
+    .filter((s) => s.is_income && isPaycheck(s) && s.next_date && s.frequency)
+    .map((s) => previousOccurrence(s.next_date!, s.frequency!, today))
+    .filter((d): d is string => !!d)
+    .sort()
+    .pop() ?? null;
+  const eventFrom = prevPay && prevPay < today ? prevPay : today;
+
+  // Occurrences already past (inside the current pay period) are stepped back from next_date so the list
+  // shows the whole period, not only its future half.
+  const earlier = (first: string, frequency: string) => {
+    const out: string[] = [];
+    let d = previousOccurrence(first, frequency, today);
+    for (let i = 0; d && d >= eventFrom && i < 12; i++) {
+      out.push(d);
+      d = previousOccurrence(d, frequency, d);
+    }
+    return out.sort();
+  };
+
   for (const s of streams) {
     if (!s.next_date || !s.frequency) continue;
-    const dates = occurrences(s.next_date, s.frequency, today, until, s.ends_on);
+    const dates = [...earlier(s.next_date, s.frequency), ...occurrences(s.next_date, s.frequency, eventFrom, until, s.ends_on)];
     if (s.is_income) {
       if (!isPaycheck(s)) continue;
-      for (const date of dates) events.push({ name: s.merchant_name, date, amount: Number(s.average_amount), kind: "pay" });
+      for (const date of dates) events.push({ name: s.merchant_name, date, amount: Number(s.average_amount), kind: "pay", account_id: s.account_id ?? null });
     } else {
       // A charge on a card is not a bank outflow. The card bill carries it, and that one leaves the bank.
       if (s.account_type === "credit") continue;
@@ -67,7 +93,7 @@ export default async function Cycle() {
       // the last statement is a far better guess than a trailing average the card has outgrown.
       // A skipped stretch keeps its place in the week, greyed, and moves no money.
       dates.forEach((date, i) =>
-        events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill" }),
+        events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill", account_id: s.account_id ?? null }),
       );
     }
   }
@@ -80,16 +106,71 @@ export default async function Cycle() {
   const pays = [...new Set(events.filter((e) => e.kind === "pay").map((e) => e.date))].sort();
   if (reserve.on) {
     for (const pay of pays) {
+      // A reserve transfer on a pay that is already past has left the bank already, so it is not added again.
+      if (pay < today) continue;
       const t = reserve.transfer?.amount && !covered(reserve.transfer.amount) ? reserve.transfer : null;
       const date = t ? transferDate(pay, t) : pay;
-      const amount = (t?.amount ?? 0) + (extraOn(date, reserve.extra) && !covered(reserve.extra?.amount) ? reserve.extra!.amount : 0);
-      if (amount > 0) events.push({ name: t && reserve.extra?.enabled ? "Savings transfer and extra" : "Savings transfer", date, amount, kind: "savings" });
+      const extra = extraOn(date, reserve.extra) && !covered(reserve.extra?.amount) ? reserve.extra!.amount : 0;
+      const amount = (t?.amount ?? 0) + extra;
+      if (amount > 0) events.push({ name: t && extra ? "Savings transfer and extra" : t ? "Savings transfer" : "Extra savings", date, amount, kind: "savings" });
     }
   }
 
-  const c = payCycle(cash, events, today, until);
-  const periods = perPay(events, pays, until);
-  const nextBill = [...events].filter((e) => e.kind === "bill").sort((a, b) => a.date.localeCompare(b.date))[0];
+  // The elapsed half of the current pay period is checked against the bank's own posted transactions: a row
+  // that already posted shows the real date, name and amount; anything unmatched stays as the forecast said.
+  const evAccts = [...new Set(events.map((e) => e.account_id).filter((id): id is string => !!id))];
+  let posted: PostedTxn[] = [];
+  if (events.some((e) => e.date < today) && evAccts.length) {
+    const { data } = await supabase.from("transactions")
+      .select("id, account_id, date, amount, name, merchant_name, custom_name")
+      .eq("user_id", user!.id).eq("ignored", false).in("account_id", evAccts)
+      // A few days before the payday: a bill can post a day or two before the period starts and still be this
+      // period's bill. Only rows inside the period are added as extras; earlier ones can only match a forecast row.
+      .gte("date", addDays(eventFrom, -5)).lt("date", today);
+    posted = (data ?? []) as PostedTxn[];
+  }
+  const allEvents = consolidateEarlier(events, posted, today, eventFrom);
+  const futureEvents = allEvents.filter((e) => e.date >= today);
+  const c = payCycle(cash, futureEvents, today, until);
+  const periods = perPay(allEvents, pays, until);
+  const nextBill = [...futureEvents].filter((e) => e.kind === "bill").sort((a, b) => a.date.localeCompare(b.date))[0];
+
+  // Real checking transactions for last month and this month, grouped by calendar month, to compare with the
+  // pay periods above. Includes every posted row on the checking accounts, not just the ones a bill row covers.
+  const monthKey = today.slice(0, 7);
+  const monthsCount = Number.isInteger(fc.months) && fc.months! >= 2 && fc.months! <= 12 ? fc.months! : 2;
+  const monthKeys = Array.from({ length: monthsCount }, (_, i) => addMonths(`${monthKey}-01`, -i).slice(0, 7));
+  const chkIds = (forecastAccts.length ? forecastAccts : dep.filter((a) => a.included)).map((a) => a.id);
+  const monthRows: { id: string; date: string; amount: number; name: string; merchant_name: string | null; custom_name: string | null; category: { label: string } | { label: string }[] | null }[] = [];
+  if (chkIds.length) {
+    for (let from = 0; ; from += 1000) {
+      const { data } = await supabase.from("transactions")
+        .select("id, date, amount, name, merchant_name, custom_name, category:categories(label)")
+        .eq("user_id", user!.id).eq("ignored", false).in("account_id", chkIds)
+        .gte("date", `${monthKeys[monthKeys.length - 1]}-01`).lte("date", today)
+        .order("date").order("id").range(from, from + 999);
+      const chunk = (data ?? []) as typeof monthRows;
+      monthRows.push(...chunk);
+      if (chunk.length < 1000) break;
+    }
+  }
+  const byMonth = new Map<string, MonthGroup>();
+  for (const m of monthKeys) {
+    byMonth.set(m, {
+      key: m,
+      label: new Date(`${m}-01T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }),
+      current: m === monthKey, inflow: 0, outflow: 0, txs: [],
+    });
+  }
+  for (const t of monthRows) {
+    const g = byMonth.get(t.date.slice(0, 7));
+    if (!g) continue;
+    const amt = Number(t.amount);
+    if (amt < 0) g.inflow += Math.abs(amt); else g.outflow += amt;
+    const cat = Array.isArray(t.category) ? t.category[0] : t.category;
+    g.txs.push({ id: t.id, date: t.date, name: (t.custom_name || t.merchant_name || t.name).trim(), amount: amt, category: cat?.label ?? null });
+  }
+  const monthGroups = monthKeys.map((k) => byMonth.get(k)!).filter(Boolean);
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -135,22 +216,9 @@ export default async function Cycle() {
         </p>
       </section>
 
-      {!!periods.length && (
-        <section className="card overflow-hidden">
-          <div className="px-6 py-4 border-b border-line">
-            <div className="card-title">Pay to pay</div>
-            <p className="text-xs text-muted mt-0.5">What each pay has to carry, counting bills up to the next one.</p>
-          </div>
-          {periods.map((p) => (
-            <div key={p.pay} className="flex flex-wrap items-center gap-x-6 gap-y-1 px-6 py-3 border-b border-line last:border-0 text-sm">
-              <span className="flex-1 min-w-0 truncate">{dayLabel(p.pay)} to {dayLabel(p.next)}</span>
-              <span className="tabular text-good">+{money(p.income)}</span>
-              <span className="tabular text-muted">-{money(p.bills)}</span>
-              <span className={`tabular font-medium ${p.left < 0 ? "text-bad" : ""}`}>{money(p.left)}</span>
-            </div>
-          ))}
-        </section>
-      )}
+      {!!periods.length && <PayPeriods periods={periods} today={today} />}
+
+      <CheckingMonths months={monthGroups} monthsCount={monthsCount} />
 
       {!events.length && (
         <p className="text-sm text-muted">
