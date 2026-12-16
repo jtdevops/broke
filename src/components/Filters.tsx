@@ -1,36 +1,49 @@
 "use client";
 
 import { Search, X } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
 import { CategoryIcon } from "@/components/Icons";
 import { RangePicker } from "@/components/RangePicker";
 
 type Opt = { id: string; label: string; icon?: string; color?: string };
 
-// Filters apply on change (search after a short pause), and the URL keeps them so back/refresh work.
+// Filters apply on change, and the URL keeps them so back/refresh work. Each change is a full page load
+// (location.replace): the client router can wedge a same-path navigation that only changes search params
+// while the page is still hydrating, leaving the trigger label and the list on the previous filter.
 export function Filters({ categories, accounts, tags = [], today }: { categories: Opt[]; accounts: Opt[]; tags?: string[]; today: string }) {
-  const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
-  const [pending, start] = useTransition();
+  const search = useRef<HTMLInputElement>(null);
+
+  // Come back from a search reload with the cursor in the search box, ready for the next word.
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem("broke:search-focus") !== "1") return;
+      sessionStorage.removeItem("broke:search-focus");
+    } catch {
+      return;
+    }
+    const el = search.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+
+  const go = (next: URLSearchParams) => {
+    const qs = next.toString();
+    window.location.replace(qs ? `${path}?${qs}` : path);
+  };
 
   const update = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     next.delete("limit");
-    start(() => router.replace(`${path}?${next}`, { scroll: false }));
+    go(next);
   };
-
-  useEffect(() => {
-    if (q === (params.get("q") ?? "")) return;
-    const t = setTimeout(() => update("q", q), 300);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q]);
 
   const from = params.get("from") ?? "", to = params.get("to") ?? "";
   const [custom, setCustom] = useState(!!(from || to));
@@ -41,18 +54,26 @@ export function Filters({ categories, accounts, tags = [], today }: { categories
       else next.delete(k);
     }
     next.delete("limit");
-    start(() => router.replace(`${path}?${next}`, { scroll: false }));
+    go(next);
   };
 
   const active = ["q", "range", "from", "to", "category", "account", "tag"].some((k) => params.get(k));
 
   return (
     <div className="space-y-3 relative z-20">
-    <div className={`card @2xl:!rounded-full !overflow-visible relative z-20 flex flex-wrap items-center gap-1 px-3 py-2 transition-opacity ${pending ? "opacity-70" : ""}`}>
-      <label className="flex items-center gap-2 flex-1 min-w-48 px-3 rounded-full focus-within:ring-2 focus-within:ring-brand/60">
+    <div className={`card @2xl:!rounded-full !overflow-visible relative z-20 flex flex-wrap items-center gap-1 px-3 py-2`}>
+      <form
+        className="flex items-center gap-2 flex-1 min-w-48 px-3 rounded-full focus-within:ring-2 focus-within:ring-brand/60"
+        onSubmit={(e) => {
+          e.preventDefault();
+          try { sessionStorage.setItem("broke:search-focus", "1"); } catch {}
+          if (q.trim() === (params.get("q") ?? "")) return;
+          update("q", q.trim());
+        }}
+      >
         <Search size={16} className="text-muted" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search merchants" aria-label="Search transactions" className="flex-1 outline-none focus-visible:outline-none text-sm bg-transparent py-1.5" />
-      </label>
+        <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search merchants (Enter)" aria-label="Search transactions" className="flex-1 outline-none focus-visible:outline-none text-sm bg-transparent py-1.5" />
+      </form>
       <Dropdown
         label="Date range"
         value={custom ? "custom" : params.get("range") ?? ""}
@@ -95,7 +116,7 @@ export function Filters({ categories, accounts, tags = [], today }: { categories
           onClick={() => {
             setQ("");
             setCustom(false);
-            start(() => router.replace(path, { scroll: false }));
+            go(new URLSearchParams());
           }}
           className="filter flex items-center gap-1 text-muted"
         >

@@ -31,11 +31,11 @@ export function PhoneMark({ size = 30 }: { size?: number }) {
   );
 }
 
-export function Logo() {
+export function Logo({ compact = false }: { compact?: boolean }) {
   return (
     <span className="flex items-center gap-2 font-semibold text-lg tracking-tight">
       <PhoneMark size={30} />
-      broke
+      <span className={compact ? "md:hidden" : ""}>broke</span>
     </span>
   );
 }

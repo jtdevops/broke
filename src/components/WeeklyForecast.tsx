@@ -1,0 +1,129 @@
+"use client";
+
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { useMoney } from "@/components/Money";
+import { toast } from "@/components/Toast";
+import { WEEKDAYS, type FWeek } from "@/lib/forecast";
+import { createClient, updateMeta } from "@/utils/supabase/client";
+
+const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+// Checking forecast by calendar week: opening/ending balance and the recurring checking events in each week.
+// Shows the current week and the next ones; the current week starts open, later weeks can be opened.
+export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCount, today }: {
+  weeks: FWeek[]; accounts: { id: string; label: string }[]; accountId: string; weekStart: number; weeksCount: number; today: string;
+}) {
+  const { money } = useMoney();
+  const [open, setOpen] = useState<Record<number, boolean>>({ 0: true });
+  const [saving, setSaving] = useState(false);
+
+  async function save(patch: { weekStart?: number; weeks?: number; accountId?: string }) {
+    setSaving(true);
+    try {
+      const sb = createClient();
+      const { data } = await sb.auth.getUser();
+      const profile = (data.user?.user_metadata?.profile ?? {}) as Record<string, unknown>;
+      const forecast = { ...((profile.forecast as Record<string, unknown>) ?? {}), ...patch };
+      const { error } = await updateMeta(sb, { data: { ...(data.user?.user_metadata ?? {}), profile: { ...profile, forecast } } });
+      if (error) throw error;
+      window.location.reload();
+    } catch {
+      toast("Couldn't save the forecast settings. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const low = weeks.reduce((best, w) => (w.low < best.low ? { low: w.low, date: w.lowDate } : best), { low: weeks[0]?.opening ?? 0, date: today });
+
+  return (
+    <section className="card overflow-hidden">
+      <div className="px-6 pt-5 pb-4 border-b border-line space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <div>
+            <div className="card-title">Checking forecast</div>
+            <p className="text-xs text-muted mt-0.5">Calendar weeks with opening and ending balances for your checking account.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <label className="flex items-center gap-1.5">
+              Account
+              <select aria-label="Checking account" className="select !py-1 !text-xs" value={accountId} disabled={saving} onChange={(e) => save({ accountId: e.target.value })}>
+                {accounts.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">
+              Week starts
+              <select aria-label="Week starts on" className="select !py-1 !text-xs" value={weekStart} disabled={saving} onChange={(e) => save({ weekStart: Number(e.target.value) })}>
+                {WEEKDAYS.map((d, i) => <option key={d} value={i}>{d}</option>)}
+              </select>
+            </label>
+            <label className="flex items-center gap-1.5">
+              Weeks
+              <select aria-label="Number of weeks" className="select !py-1 !text-xs" value={weeksCount} disabled={saving} onChange={(e) => save({ weeks: Number(e.target.value) })}>
+                {[2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <span>Balance today <span className="font-medium tabular">{money(weeks[0]?.opening ?? 0)}</span></span>
+          <span>Lowest in {weeks.length} weeks <span className={`font-medium tabular ${low.low < 0 ? "text-bad" : ""}`}>{money(low.low)}</span> <span className="text-muted">on {fmtDay(low.date)}</span></span>
+        </div>
+      </div>
+      {weeks.map((w, i) => {
+        const isOpen = !!open[i];
+        return (
+          <div key={w.start} className="border-b border-line last:border-0">
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              onClick={() => setOpen((o) => ({ ...o, [i]: !o[i] }))}
+              className="row-hover w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-4 @2xl:px-6 py-3 text-left"
+            >
+              {isOpen ? <ChevronDown size={15} className="text-muted shrink-0" /> : <ChevronRight size={15} className="text-muted shrink-0" />}
+              <span className="font-medium whitespace-nowrap">
+                {i === 0 ? "This week" : `Week ${w.number}`}
+                <span className="font-normal text-muted"> · {fmtDay(i === 0 ? w.effectiveStart : w.start)} – {fmtDay(w.end)}</span>
+              </span>
+              <span className="ml-auto flex items-center gap-2 whitespace-nowrap tabular text-sm">
+                <span className="text-muted">{money(w.opening)} →</span>
+                <span className={`font-medium ${w.ending < 0 ? "text-bad" : ""}`}>{money(w.ending)}</span>
+                {w.low < w.ending - 0.004 && <span className="text-xs text-muted">low {money(w.low)}</span>}
+              </span>
+            </button>
+            {isOpen && (
+              <div className="px-4 @2xl:px-6 pb-3 pl-10 @2xl:pl-14 text-sm">
+                <div className="flex justify-between py-1 text-muted">
+                  <span>Opening balance</span>
+                  <span className="tabular">{money(w.opening)}</span>
+                </div>
+                {w.events.length ? w.events.map((e, k) => (
+                  <div key={`${e.date}-${e.name}-${k}`} className="flex items-center gap-3 border-t border-line py-1.5">
+                    <span className="w-12 shrink-0 text-xs tabular text-muted">{fmtDay(e.date)}</span>
+                    <span className="flex-1 min-w-0 truncate">{e.name}</span>
+                    <span className={`tabular ${e.kind === "pay" ? "text-good" : ""}`}>
+                      {e.kind === "pay" ? "+" : "−"}{money(e.amount)}
+                    </span>
+                  </div>
+                )) : (
+                  <div className="border-t border-line py-1.5 text-xs text-muted">No recurring checking transactions this week.</div>
+                )}
+                {w.low < w.ending - 0.004 && (
+                  <div className="flex justify-between pt-1 text-xs text-muted">
+                    <span>Low point this week ({fmtDay(w.lowDate)})</span>
+                    <span className={`tabular ${w.low < 0 ? "text-bad" : ""}`}>{money(w.low)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-line mt-1 pt-1.5 font-medium">
+                  <span>Ending balance</span>
+                  <span className={`tabular ${w.ending < 0 ? "text-bad" : ""}`}>{money(w.ending)}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

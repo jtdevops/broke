@@ -9,7 +9,7 @@ const OURS = "broke:";
 const FREQ: Record<string, Found["frequency"]> = { WEEKLY: "WEEKLY", BIWEEKLY: "BIWEEKLY", SEMI_MONTHLY: "BIWEEKLY", MONTHLY: "MONTHLY", QUARTERLY: "QUARTERLY", ANNUALLY: "ANNUALLY" };
 
 type Txn = { name: string; merchant_name: string | null; amount: number; date: string; account_id: string; category: { key: string; id: string } | null };
-type Stream = { id: string; plaid_stream_id: string; merchant_name: string; is_income: boolean; frequency: string; next_date: string | null; status: string | null };
+type Stream = { id: string; plaid_stream_id: string; merchant_name: string; is_income: boolean; is_income_manual?: boolean; frequency: string; next_date: string | null; status: string | null };
 
 export async function saveFoundRecurring(userId: string, today = new Date().toISOString().slice(0, 10)) {
   const db = createAdminClient();
@@ -17,7 +17,7 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
   const [txns, { data: streams }, { data: cats }, { data: accts }] = await Promise.all([
     allRows<Txn>((f, t) => db.from("transactions").select("name, merchant_name, amount, date, account_id, category:categories(key, id)")
       .eq("user_id", userId).eq("ignored", false).gte("date", since).order("id").range(f, t)),
-    db.from("recurring").select("id, plaid_stream_id, merchant_name, is_income, frequency, next_date, status").eq("user_id", userId),
+    db.from("recurring").select("id, plaid_stream_id, merchant_name, is_income, is_income_manual, frequency, next_date, status").eq("user_id", userId),
     db.from("categories").select("id, key").is("user_id", null),
     db.from("accounts").select("id, type").eq("user_id", userId),
   ]);
@@ -55,8 +55,11 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
       next_date: f.next_date, is_income: f.is_income, status: f.status, account_id: lastAccount.get(f.key) ?? null };
     // Existing: only the numbers change, so a category you picked or a stream you hid stays as you left it.
     // A stream you kept by hand stays KEPT: the numbers still update, the status does not.
-    const kept = ours.get(id)?.status === "KEPT";
-    if (ours.has(id)) await db.from("recurring").update(kept ? { ...fields, status: "KEPT" } : fields).eq("id", ours.get(id)!.id);
+    const prev = ours.get(id);
+    const kept = prev?.status === "KEPT";
+    // The user set this row's income flag by hand: the numbers still update, the flag stays as they left it.
+    const next = prev?.is_income_manual ? { ...fields, is_income: prev.is_income } : fields;
+    if (prev) await db.from("recurring").update(kept ? { ...next, status: "KEPT" } : next).eq("id", prev.id);
     else await db.from("recurring").insert({ user_id: userId, plaid_stream_id: id, ...fields, category_id: f.category ? catId.get(f.category) ?? null : null });
   }
   // Found before, not now (the charges stopped, or were deleted): ended, not deleted, so your choices on it stay.

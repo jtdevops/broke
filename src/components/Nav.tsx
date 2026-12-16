@@ -30,7 +30,7 @@ const TITLES: Record<string, string> = {
   "/optimize": "Optimize", "/bonuses": "Bonuses", "/cards": "Cards", "/accounts": "Accounts", "/accounts/add": "Add accounts", "/settings": "Settings", "/more": "More", "/debt": "Debt", "/connect-ai": "Connect your AI", "/go-live": "Use your real bank",
 };
 
-export function Nav() {
+export function Nav({ collapsed = false }: { collapsed?: boolean }) {
   const path = usePathname();
   const assistant = useAssistant();
   const section = sectionOf(path);
@@ -46,23 +46,27 @@ export function Nav() {
             href={href}
             prefetch // whole page, data included, so a click shows it at once (production only; dev never prefetches)
             aria-current={active ? "page" : undefined}
-            className={`flex items-center gap-3 px-3 py-2 rounded-xl text-[14px] whitespace-nowrap transition-colors ${active ? "bg-canvas text-ink font-medium" : "text-ink/70 hover:text-ink hover:bg-canvas/60"}`}
+            title={collapsed ? label : undefined}
+            aria-label={collapsed ? label : undefined}
+            className={`flex items-center ${collapsed ? "justify-center px-2" : "gap-3 px-3"} py-2 rounded-xl text-[14px] whitespace-nowrap transition-colors ${active ? "bg-canvas text-ink font-medium" : "text-ink/70 hover:text-ink hover:bg-canvas/60"}`}
           >
             <Icon size={18} strokeWidth={active ? 2 : 1.6} />
-            {label}
+            <span className={collapsed ? "sr-only" : ""}>{label}</span>
           </Link>
         );
       })}
       <button
         onClick={assistant.toggle}
         aria-pressed={assistant.open}
-        className={`mt-5 flex items-center gap-3 px-3 py-2 rounded-xl text-[14px] whitespace-nowrap border transition-colors ${assistant.open ? "bg-canvas border-line font-medium" : "border-line text-ink/80 hover:text-ink hover:bg-canvas/60"}`}
+        title={collapsed ? "Ask broke ai" : undefined}
+        aria-label={collapsed ? "Ask broke ai" : undefined}
+        className={`mt-5 flex items-center ${collapsed ? "justify-center px-2" : "gap-3 px-3"} py-2 rounded-xl text-[14px] whitespace-nowrap border transition-colors ${assistant.open ? "bg-canvas border-line font-medium" : "border-line text-ink/80 hover:text-ink hover:bg-canvas/60"}`}
       >
         <MessageCircle size={18} strokeWidth={1.6} />
-        <span className="flex-1 text-left">Ask broke ai</span>
+        <span className={`flex-1 text-left ${collapsed ? "sr-only" : ""}`}>Ask broke ai</span>
       </button>
-      <DonateLink className="flex items-center gap-3 px-3 py-2 rounded-xl text-[14px] whitespace-nowrap text-ink/70 hover:text-ink hover:bg-canvas/60" />
-      <Suspense><SavedList /></Suspense>
+      {!collapsed && <DonateLink className="flex items-center gap-3 px-3 py-2 rounded-xl text-[14px] whitespace-nowrap text-ink/70 hover:text-ink hover:bg-canvas/60" />}
+      {!collapsed && <Suspense><SavedList /></Suspense>}
     </nav>
     <DonatePrompt />
     </>

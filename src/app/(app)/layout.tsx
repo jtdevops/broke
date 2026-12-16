@@ -1,12 +1,10 @@
-import { Settings } from "lucide-react";
 import { AutoSync } from "@/components/AutoSync";
 import { headers } from "next/headers";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AssistantProvider } from "@/components/Assistant";
-import { Logo } from "@/components/Logo";
 import { MoneyProvider } from "@/components/Money";
-import { Nav, PageTitle, SectionTabs, ThemeToggle, TimeZoneCookie } from "@/components/Nav";
+import { PageTitle, SectionTabs, TimeZoneCookie } from "@/components/Nav";
+import { AppSidebar } from "@/components/Sidebar";
 import { countryOf } from "@/lib/countries";
 import { getUser, userTz } from "@/lib/data";
 import { fmtFor, todayIn } from "@/lib/format";
@@ -41,19 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <AssistantProvider aiMode={modeOf(user?.user_metadata)}>
       <TimeZoneCookie />
       <AutoSync due={due} />
-      <aside className="md:w-60 md:h-screen md:sticky md:top-0 px-3 pt-4 md:pb-4 flex md:flex-col gap-4 md:gap-6">
-        <div className="flex-1 md:flex-none flex items-center justify-between px-2">
-          <Logo />
-          {/* Settings lives on the gear, on the phone too (the phone bar has no room for it). */}
-          <Link href="/settings" prefetch aria-label="Settings" className="text-muted hover:text-ink"><Settings size={18} strokeWidth={1.6} /></Link>
-        </div>
-        <Nav />
-        <div className="hidden md:block mt-auto px-3 space-y-3">
-          {update && <Link href="/settings#improve" className="block text-sm underline underline-offset-4">A new version of broke is ready</Link>}
-          <ThemeToggle />
-          <p className="text-[11px] text-muted leading-relaxed">broke is a personal project. Bank data comes from Plaid.</p>
-        </div>
-      </aside>
+      <AppSidebar update={update} />
       <div className="flex-1 min-w-0 md:py-3 md:pr-3">
         <header className="px-4 md:px-6 py-4 md:pt-2"><PageTitle today={today} /></header>
         <main className="@container bg-canvas md:rounded-3xl px-4 md:px-6 pt-6 pb-24 md:pb-6 min-h-[calc(100vh-80px)]"><SectionTabs cards={cards} />{children}</main>

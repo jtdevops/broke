@@ -285,7 +285,7 @@ async function syncRecurring(
     streams = [
       ...data.outflow_streams.map((s) => ({ s, income: false })),
       ...data.inflow_streams.map((s) => ({ s, income: true })),
-    ];
+    ].filter(({ s }) => !/\bINTERAC\s+E[- ]?TRANSFER\s+SEND\b/i.test(`${s.merchant_name ?? ""} ${s.description ?? ""}`));
   } catch {
     return; // PRODUCT_NOT_READY on a fresh item; the next sync picks it up.
   }

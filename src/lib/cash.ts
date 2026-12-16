@@ -6,6 +6,8 @@ import { todayIn, ymd } from "@/lib/format";
 import { isContribution } from "@/lib/invest";
 import { activeReserve, addDays, idleCash, matchCheck, safeToSpend, type Acct, type Reserve, type Stream } from "@/lib/insights";
 import { cardBillAmounts, cardOpenAmounts } from "@/lib/card-bills";
+import { loadRecurringAmounts } from "@/lib/recurring-amount-server";
+import { isStaleRecurring } from "@/lib/recurring-amount";
 
 // Loads what the cash insights need and runs the math. Shared by the pages and the AI tools.
 // Own accounts, streams and transactions only: a partner's shared accounts are not the viewer's cash.
@@ -18,7 +20,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills, opens] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
     // Two foreign keys point at accounts now, so each join names its constraint.
-    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, next_date, ends_on, skip_from, skip_to, is_income, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
+    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, status, account_id, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
     moneyByMonth(supabase, start),
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
@@ -46,6 +48,25 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
     };
   });
 
+  // Recurring amounts follow the latest payment (minus anything the user ignored), falling back to the average.
+  const amts = await loadRecurringAmounts(supabase, uid, s.map((x) => ({
+    id: x.id!, merchant_name: x.merchant_name, frequency: x.frequency, account_id: x.account_id,
+    next_date: x.next_date, is_income: x.is_income, average_amount: Number(x.average_amount), last_amount: x.last_amount == null ? null : Number(x.last_amount),
+  })), today);
+  for (const x of s) {
+    const d = amts.get(x.id ?? "");
+    if (d) {
+      x.average_amount = d.amount;
+      // Rename rules set custom_name on the payments; carry it to the stream name used in events/forecasts.
+      if (d.displayName) x.merchant_name = d.displayName;
+    }
+  }
+  const liveStreams = s.filter((x) => {
+    if (x.status === "MANUAL" || x.status === "KEPT") return true;
+    const last = amts.get(x.id ?? "")?.sourceDate ?? x.last_date;
+    return !isStaleRecurring(x.frequency, last, today);
+  });
+
   // Average monthly spend over the history we have, up to 90 days.
   const oldest = first?.[0]?.date ?? today;
   const months = Math.min(3, Math.max(1, (Date.parse(today) - Date.parse(oldest)) / 864e5 / 30));
@@ -64,12 +85,12 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   return {
     today,
     monthlySpend,
-    safe: safeToSpend(a, s, today, activeReserve(profile?.reserve)),
+    safe: safeToSpend(a, liveStreams, today, activeReserve(profile?.reserve)),
     idle: idleCash(a, monthlySpend),
     typicalIncome: typical?.income ?? null,
     typical, // income and spend of a typical month (typicalMonth), null until there's enough history
-    streams: s,
-    match: matchCheck(profile, s, typical?.income ?? null, contributed),
+    streams: liveStreams,
+    match: matchCheck(profile, liveStreams, typical?.income ?? null, contributed),
   };
 }
 

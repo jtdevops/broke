@@ -44,14 +44,29 @@ function accountsRequest(access: string, start: number, end: number) {
   return { url: u.origin + path + '/accounts?' + q.toString(), auth };
 }
 
+// One request to the bridge, with a second try when the network itself gives out. A bridge that hangs or a dropped
+// connection is a blip and should not read as "needs attention"; a 4xx answer is, and is never retried.
+async function ask(url: string, auth: string, f: typeof fetch) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await f(url, { headers: { Authorization: auth }, signal: AbortSignal.timeout(45000) });
+      if (!res.ok) throw Object.assign(new Error(`SimpleFIN said ${res.status}`), { code: `SIMPLEFIN_${res.status}` });
+      return (await res.json()) as { accounts?: SimpleFinAccount[] };
+    } catch (e) {
+      const name = (e as { name?: string }).name;
+      const blip = name === "TimeoutError" || name === "AbortError" || name === "TypeError";
+      if (!blip || attempt === 1) throw e;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+}
+
 // Every window from since to now, merged per account (a row can appear in two windows).
 async function fetchAccounts(access: string, sinceS: number, nowS: number, f: typeof fetch) {
   const byId = new Map<string, { account: SimpleFinAccount; txns: Map<string, SimpleFinTxn> }>();
   for (let start = sinceS; start < nowS; start += WINDOW_S) {
     const r = accountsRequest(access, start, Math.min(start + WINDOW_S, nowS));
-    const res = await f(r.url, { headers: { Authorization: r.auth }, signal: AbortSignal.timeout(30000) });
-    if (!res.ok) throw Object.assign(new Error(`SimpleFIN said ${res.status}`), { code: `SIMPLEFIN_${res.status}` });
-    const body = (await res.json()) as { accounts?: SimpleFinAccount[] };
+    const body = await ask(r.url, r.auth, f);
     for (const a of body.accounts ?? []) {
       const slot = byId.get(a.id) ?? { account: a, txns: new Map<string, SimpleFinTxn>() };
       slot.account = a;
@@ -106,8 +121,6 @@ export async function simplefinAccountList(access: string, f: typeof fetch = fet
   const auth = 'Basic ' + Buffer.from(decodeURIComponent(u.username) + ':' + decodeURIComponent(u.password)).toString('base64');
   const path = u.pathname.endsWith('/') ? u.pathname.slice(0, -1) : u.pathname;
   const url = u.origin + path + '/accounts?' + new URLSearchParams({ version: '2', 'balances-only': '1' }).toString();
-  const res = await f(url, { headers: { Authorization: auth }, signal: AbortSignal.timeout(30000) });
-  if (!res.ok) throw Object.assign(new Error(`SimpleFIN said ${res.status}`), { code: `SIMPLEFIN_${res.status}` });
-  const body = (await res.json()) as { accounts?: SimpleFinAccount[] };
+  const body = await ask(url, auth, f);
   return (body.accounts ?? []).map((a) => ({ id: a.id, name: a.name || a.id, org: a.org?.name ?? null, balance: num(a.balance), currency: a.currency ?? null }));
 }

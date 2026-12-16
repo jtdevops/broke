@@ -2,6 +2,8 @@ import Link from "next/link";
 import { EmptyBank } from "@/components/EmptyBank";
 import { cashInsights } from "@/lib/cash";
 import { addMonths, payCycle, perPay, type Ev } from "@/lib/cycle";
+import { checkingForecast, type FStream } from "@/lib/forecast";
+import { WeeklyForecast } from "@/components/WeeklyForecast";
 import { getUser, today as userToday } from "@/lib/data";
 import { dayLabel, money, money0, ymd } from "@/lib/format";
 import { activeReserve, addDays, extraOn, isPaycheck, paused, streamAmount, transferDate, type Reserve } from "@/lib/insights";
@@ -35,8 +37,20 @@ export default async function Cycle() {
   const now = await userToday();
   const today = ymd(now);
   const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 0)).toISOString().slice(0, 10);
-  const profile = (user!.user_metadata?.profile ?? {}) as { match?: string; income?: string; reserve?: Reserve };
+  const profile = (user!.user_metadata?.profile ?? {}) as { match?: string; income?: string; reserve?: Reserve; forecast?: { weekStart?: number; weeks?: number; accountId?: string } };
   const { safe: { cash }, streams } = await cashInsights(supabase, profile, { userId: user!.id, today });
+  const { data: depRows } = await supabase.from("accounts")
+    .select("id, name, custom_name, type, subtype, included, bal:home_balance").eq("user_id", user!.id).eq("type", "depository").order("name");
+  const dep = (depRows ?? []) as { id: string; name: string; custom_name: string | null; subtype: string | null; included: boolean; bal: number | null }[];
+  const checkingAccts = dep.filter((a) => a.subtype === "checking");
+  const forecastAccts = (checkingAccts.length ? checkingAccts : dep).filter((a) => a.included);
+  const fc = profile.forecast ?? {};
+  const weekStart = Number.isInteger(fc.weekStart) && fc.weekStart! >= 0 && fc.weekStart! <= 6 ? fc.weekStart! : 0;
+  const weeksCount = Number.isInteger(fc.weeks) && fc.weeks! >= 2 && fc.weeks! <= 8 ? fc.weeks! : 4;
+  const fAcct = forecastAccts.find((a) => a.id === fc.accountId) ?? forecastAccts[0];
+  const fWeeks = fAcct
+    ? checkingForecast(streams as unknown as FStream[], fAcct.id, Number(fAcct.bal ?? 0), today, weekStart, weeksCount)
+    : [];
 
   const events: Ev[] = [];
   for (const s of streams) {
@@ -80,7 +94,7 @@ export default async function Cycle() {
   return (
     <div className="space-y-6 max-w-5xl">
       <p className="text-sm text-muted max-w-3xl">
-        Every bill broke knows about, in the week it lands, with what is left after each week. Card payments use the card&apos;s own statement.
+        Every bill broke knows about, in the week it lands, with what is left after each week. Card payments use the card&apos;s own statement, worked out from its charges by date, so a total may differ from the official statement when charges mix transaction dates and post dates.
         To <Link href="/recurring" className="underline underline-offset-2">Recurring</Link> to add a bill that never repeats in your feed.
       </p>
 
@@ -99,6 +113,17 @@ export default async function Cycle() {
       </section>
 
       {/* The balance left in the bank, nothing else. Negative is allowed and says so. */}
+      {!!fAcct && !!fWeeks.length && (
+        <WeeklyForecast
+          weeks={fWeeks}
+          accounts={forecastAccts.map((a) => ({ id: a.id, label: a.custom_name || a.name }))}
+          accountId={fAcct.id}
+          weekStart={weekStart}
+          weeksCount={weeksCount}
+          today={today}
+        />
+      )}
+
       <section className="card p-6 space-y-2">
         <div className="text-lg font-semibold">
           Your bank balance on {dayLabel(until)} will be <span className={`tabular ${c.end < 0 ? "text-bad" : ""}`}>{money(c.end)}</span>
@@ -108,37 +133,6 @@ export default async function Cycle() {
           {c.low.amount < 0 ? ", which is below zero." : "."}
           {nextBill ? ` The next bill is ${nextBill.name} on ${dayLabel(nextBill.date)}.` : ""}
         </p>
-      </section>
-
-      <section className="card overflow-hidden">
-        <div className="px-6 py-4 border-b border-line">
-          <div className="card-title">Week by week</div>
-          <p className="text-xs text-muted mt-0.5">A week runs 1-7, 8-14, 15-21, then to the end of the month.</p>
-        </div>
-        {c.bands.map((b) => (
-          <div key={b.start} className="border-b border-line last:border-0">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 @2xl:px-6 py-2 bg-canvas/60">
-              <span className="section-label">{b.label} · {dayLabel(b.start)} – {dayLabel(b.end)}</span>
-              <span className="ml-auto whitespace-nowrap text-xs text-muted tabular">{b.rows.length ? `${money(b.income)} in, ${money(b.out)} out` : "nothing due"}</span>
-            </div>
-            {b.rows.map((r) => (
-              <div key={`${r.date}-${r.name}-${r.amount}`} className={`flex items-center justify-between gap-3 px-4 @2xl:px-6 py-2 text-sm ${r.kind === "skipped" ? "opacity-50" : ""}`}>
-                <span className="flex-1 min-w-0 truncate">
-                  {r.name}
-                  <span className="text-xs text-muted"> · {dayLabel(r.date)}</span>
-                  {r.kind === "pay" && <span className="text-xs text-good"> · pay</span>}
-                  {r.kind === "savings" && <span className="text-xs text-muted"> · savings</span>}
-                  {r.kind === "skipped" && <span className="text-xs text-muted"> · skipped this time</span>}
-                </span>
-                <span className={`tabular ${r.kind === "pay" ? "text-good" : ""} ${r.kind === "skipped" ? "text-muted line-through" : ""}`}>{r.kind === "pay" ? "+" : "-"}{money(r.amount)}</span>
-              </div>
-            ))}
-            <div className="flex items-center justify-between gap-3 px-4 @2xl:px-6 py-2 border-t border-line text-xs">
-              <span className="text-muted">Left after this week</span>
-              <span className={`tabular font-medium ${b.after < 0 ? "text-bad" : ""}`}>{money(b.after)}</span>
-            </div>
-          </div>
-        ))}
       </section>
 
       {!!periods.length && (

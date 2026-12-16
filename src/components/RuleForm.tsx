@@ -115,7 +115,20 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
   };
   const badAmount = draft.amount_min != null && draft.amount_max != null && draft.amount_min > draft.amount_max;
   const badDay = on.date && ((dayFrom.trim() !== "" && day(dayFrom) == null) || (dayTo.trim() !== "" && day(dayTo) == null));
-  const canContinue = findsSomething(draft) && !badAmount && !badDay;
+  // Match on date with neither day filled would silently save a rule with no date condition.
+  const dateIncomplete = on.date && day(dayFrom) == null && day(dayTo) == null;
+  const canContinue = findsSomething(draft) && !badAmount && !badDay && !dateIncomplete;
+  const daySummary = (() => {
+    if (!on.date) return "";
+    if (badDay) return "Days run from 1 to 31.";
+    const a = day(dayFrom), b = day(dayTo);
+    if (a == null && b == null) return "Enter a day from 1 to 31.";
+    if (a != null && b != null && a > b) {
+      return `Wraps past month end: matches days ${a}–31 and 1–${b} of every month.`;
+    }
+    const start = a ?? b!, finish = b ?? a!;
+    return start === finish ? `Matches the ${start}${start === 1 ? "st" : start === 2 ? "nd" : start === 3 ? "rd" : "th"} of every month.` : `Matches days ${start}–${finish} of every month.`;
+  })();
   const doesSomething = !!draft.category_id || !!draft.rename?.trim() || draft.ignore != null || !!draft.add_tags?.length;
   const key = JSON.stringify([draft.match, draft.amount_min, draft.amount_max, draft.account_id, draft.day_from, draft.day_to]);
 
@@ -132,6 +145,11 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
   // Live matches, after typing settles. A slower earlier answer never overwrites a newer one.
   useEffect(() => {
     let live = true;
+    if (!findsSomething(draft) || badDay || badAmount || dateIncomplete) {
+      setFound(null);
+      setFoundKey(key);
+      return;
+    }
     const t = setTimeout(() => pastMatches(draft).then((r) => live && (setFound(r), setFoundKey(key))), 300);
     return () => {
       live = false;
@@ -156,7 +174,8 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
   }
 
   // Until the count for these settings lands, say so instead of showing 0 (or the last count).
-  const loading = findsSomething(draft) && foundKey !== key;
+  const waiting = badDay || badAmount || dateIncomplete;
+  const loading = findsSomething(draft) && !waiting && foundKey !== key;
   const n = findsSomething(draft) ? found?.length ?? 0 : 0;
   const title = d.id ? "Edit rule" : "Create a rule";
 
@@ -193,10 +212,10 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
               </Option>
               <Option icon={CalendarDays} label="Match on date" on={on.date} set={turn("date")}>
                 <div className="grid grid-cols-2 gap-3">
-                  <label className="block space-y-1.5"><span className="text-xs text-muted">Day of the month</span><input autoFocus inputMode="numeric" value={dayFrom} onChange={(e) => setDayFrom(e.target.value)} placeholder="1" className="select tabular" /></label>
-                  <label className="block space-y-1.5"><span className="text-xs text-muted">To <span className="text-muted">(optional)</span></span><input inputMode="numeric" value={dayTo} onChange={(e) => setDayTo(e.target.value)} placeholder="Same day" className="select tabular" /></label>
+                  <label className="block space-y-1.5"><span className="text-xs text-muted">From day</span><input autoFocus inputMode="numeric" value={dayFrom} onChange={(e) => setDayFrom(e.target.value)} placeholder="1" className="select tabular" /></label>
+                  <label className="block space-y-1.5"><span className="text-xs text-muted">To day <span className="text-muted">(optional)</span></span><input inputMode="numeric" value={dayTo} onChange={(e) => setDayTo(e.target.value)} placeholder="Same day" className="select tabular" /></label>
                 </div>
-                {badDay && <p className="text-xs text-bad">Days run from 1 to 31.</p>}
+                {badDay ? <p className="text-xs text-bad">Days run from 1 to 31.</p> : <p className={`text-xs ${dateIncomplete ? "text-bad" : "text-muted"}`}>{daySummary}</p>}
               </Option>
             </>
           ) : (
@@ -214,7 +233,7 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
               <Option icon={EyeOff} label="Hide from totals" on={on.ignore} set={turn("ignore")} />
               <label className="flex items-center gap-3 text-sm cursor-pointer px-1 pt-2">
                 <input type="checkbox" checked={applyPast} onChange={(e) => setApplyPast(e.target.checked)} className="size-4 accent-[var(--color-ink)]" />
-                Also update {loading || found == null ? "past transactions" : plural(n, "past transaction")}
+                Also update {loading || waiting || found == null ? "past transactions" : plural(n, "past transaction")}
               </label>
               {err && <p className="text-sm text-bad px-1">{err}</p>}
               {d.id && (
@@ -231,13 +250,15 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
         <div className="p-5 md:p-6 pb-[max(20px,env(safe-area-inset-bottom))] md:overflow-y-auto">
           <div className="flex items-baseline justify-between gap-3 pb-3 border-b border-line">
             <span className="section-label text-ink">Transactions</span>
-            <span className="text-sm text-muted tabular" aria-live="polite">{loading ? "Finding matches..." : `${n} matched`}</span>
+            <span className="text-sm text-muted tabular" aria-live="polite">{waiting ? "Finish the conditions" : loading ? "Finding matches..." : `${n} matched`}</span>
           </div>
           {!findsSomething(draft) ? (
             <div className="flex flex-col items-center text-center gap-3 py-12 px-6 text-muted">
               <ArrowLeft size={22} className="max-md:rotate-90" />
               <p className="text-sm max-w-60"><span className="md:hidden">Pick a match above</span><span className="max-md:hidden">Pick a match on the left</span> to find transactions for your rule.</p>
             </div>
+          ) : waiting ? (
+            <p className="text-sm text-muted py-12 text-center">{badDay ? "Days run from 1 to 31." : dateIncomplete ? "Enter a day from 1 to 31 to see matches." : "The lowest amount is above the highest."}</p>
           ) : loading && !found ? (
             <div className="space-y-3 py-3" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-9 rounded-xl bg-line/70 animate-pulse" />)}</div>
           ) : !loading && found && !found.length ? (

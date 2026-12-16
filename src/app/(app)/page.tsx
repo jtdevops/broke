@@ -16,6 +16,7 @@ import { dateLabel, money0, monthStart, ymd } from "@/lib/format";
 import { deterministicMoves, ladder } from "@/lib/plan";
 import { myCashInsights } from "@/lib/cash";
 import { cardBillAmounts } from "@/lib/card-bills";
+import { loadRecurringAmounts } from "@/lib/recurring-amount-server";
 import { myPlanFacts } from "@/lib/plan-facts";
 import { payGuess } from "@/lib/pay";
 import { moneyPicture } from "@/lib/steps";
@@ -111,7 +112,7 @@ export default async function Dashboard() {
     supabase.from("transactions").select(TXN_SELECT).eq("user_id", uid).order("date", { ascending: false }).order("id").limit(5),
     supabase.from("accounts").select("type, subtype, current_balance:home_balance, included").eq("user_id", uid),
     supabase.rpc("fx_missing"),
-    supabase.from("recurring").select("id, merchant_name, logo_url, average_amount:home_average, next_date").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(4),
+    supabase.from("recurring").select("id, merchant_name, logo_url, frequency, average_amount:home_average, next_date, account_id").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(4),
     moneyByMonth(supabase, ymd(monthStart(now))),
     categories(),
     // A card payment's own statement, when it is linked to the card, beats its average.
@@ -119,6 +120,13 @@ export default async function Dashboard() {
   ]);
 
   if (!accounts?.length) return <EmptyBank />;
+
+  // Upcoming bills use the latest payment (minus ignored ones), like the Recurring page.
+  const upcomingAmounts = bills?.length
+    ? await loadRecurringAmounts(supabase, uid, (bills as { id: string; merchant_name: string; frequency: string; account_id: string | null; next_date: string | null; average_amount: number }[]).map((b) => ({
+        id: b.id, merchant_name: b.merchant_name, frequency: b.frequency, account_id: b.account_id, next_date: b.next_date, is_income: false, average_amount: Number(b.average_amount),
+      })), day)
+    : new Map();
 
   const txns = withAccountNames((recent ?? []) as unknown as Txn[]);
   type Acct = { type: string; subtype: string | null };
@@ -190,17 +198,18 @@ export default async function Dashboard() {
           {bills?.length ? (
             <ul className="space-y-2.5">
               {bills.map((b) => {
-                const name = (b.merchant_name as string).replace(/\s*\(\s*\)\s*$/, "");
-                // The statement amount when the card is linked, else the typical charge.
-                const amount = cardAmounts.get(b.id as string) ?? Number(b.average_amount);
+                const rawName = (b.merchant_name as string).replace(/\s*\(\s*\)\s*$/, "");
+                const name = upcomingAmounts.get(b.id as string)?.displayName ?? rawName;
+                // The statement amount when the card is linked, else the latest payment (or average).
+                const amount = cardAmounts.get(b.id as string) ?? upcomingAmounts.get(b.id as string)?.amount ?? Number(b.average_amount);
                 return (
                   <li key={b.id as string}>
                     <Link
-                      href={`/transactions?q=${encodeURIComponent(name)}`}
+                      href={`/transactions?q=${encodeURIComponent(rawName)}`}
                       title={`See every ${name} charge`}
                       className="flex items-center gap-3 text-sm row-hover rounded-xl -mx-2 px-2 py-1"
                     >
-                      <Merchant name={b.merchant_name as string} logo={b.logo_url as string | null} />
+                      <Merchant name={rawName} logo={b.logo_url as string | null} />
                       <span className="flex-1 min-w-0 truncate">{name}</span>
                       <span className="text-muted shrink-0">{dateLabel(b.next_date as string, { month: "short", day: "numeric" })}</span>
                       <span className="tabular shrink-0 w-16 text-right">{money0(amount)}</span>

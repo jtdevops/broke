@@ -1,0 +1,82 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { candidatesFor, effectiveAmount, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
+
+export type AmountRow = { id: string; date: string; name: string; amount: number; ignored: boolean };
+export type AmountDetail = {
+  amount: number;
+  sourceDate: string | null;
+  sourceName: string | null;
+  fromLast: boolean;
+  fallback: number;
+  displayName: string;
+  rows: AmountRow[];
+};
+
+type StreamRow = AmountStream & { average_amount: number };
+
+/**
+ * Effective recurring amounts in home currency for every stream: the latest matching payment (not ignored),
+ * or the stored average when there is none / everything is ignored.
+ */
+export async function loadRecurringAmounts(supabase: SupabaseClient, userId: string, streams: StreamRow[], today: string): Promise<Map<string, AmountDetail>> {
+  const out = new Map<string, AmountDetail>();
+  if (!streams.length) return out;
+
+  const since = new Date(Date.parse(`${today}T00:00:00Z`) - 730 * 864e5).toISOString().slice(0, 10);
+  const txns: AmountTxn[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data } = await supabase.from("transactions")
+      .select("id, account_id, date, amount, name, merchant_name, custom_name")
+      .eq("user_id", userId).eq("ignored", false).gte("date", since)
+      .order("date", { ascending: false }).order("id").range(from, from + 999);
+    const chunk = (data ?? []) as AmountTxn[];
+    txns.push(...chunk);
+    if (chunk.length < 1000) break;
+  }
+
+  const ids = streams.map((s) => s.id);
+  const ignoredBy = new Map<string, Set<string>>();
+  const { data: ign } = await supabase.from("recurring_amount_ignores").select("recurring_id, transaction_id").eq("user_id", userId).in("recurring_id", ids);
+  for (const r of (ign ?? []) as { recurring_id: string; transaction_id: string }[]) {
+    const set = ignoredBy.get(r.recurring_id) ?? new Set<string>();
+    set.add(r.transaction_id);
+    ignoredBy.set(r.recurring_id, set);
+  }
+
+  const { data: home } = await supabase.rpc("home_currency");
+  const { data: accts } = await supabase.from("accounts").select("id, currency").eq("user_id", userId);
+  const curOf = new Map(((accts ?? []) as { id: string; currency: string | null }[]).map((a) => [a.id, a.currency ?? (home as string)]));
+  const rates = new Map<string, number>();
+  async function rateFor(accountId: string | null | undefined) {
+    const cur = (accountId && curOf.get(accountId)) || (home as string);
+    if (cur === home) return 1;
+    if (rates.has(cur)) return rates.get(cur)!;
+    const { data: r } = await supabase.rpc("fx", { src: cur, dst: home as string, d: today });
+    const n = r == null ? 1 : Number(r);
+    rates.set(cur, n);
+    return n;
+  }
+
+  for (const s of streams) {
+    const ignored = ignoredBy.get(s.id) ?? new Set<string>();
+    const rate = await rateFor(s.account_id);
+    const eff = effectiveAmount({ ...s, average_amount: Number(s.average_amount) }, txns, ignored, (a) => a * rate);
+    // A rename rule sets custom_name on the payments: use it for the stream's display name too.
+    const named = eff.candidates.find((t) => !ignored.has(t.id)) ?? eff.candidates[0];
+    const displayName = named?.custom_name?.trim() || s.merchant_name;
+    const rows: AmountRow[] = candidatesFor(s, txns).slice(0, 24).map((t) => ({
+      id: t.id, date: t.date, name: t.custom_name || t.merchant_name || t.name, amount: Math.abs(Number(t.amount) * rate), ignored: ignored.has(t.id),
+    }));
+    out.set(s.id, {
+      amount: eff.amount,
+      sourceDate: eff.sourceDate,
+      sourceName: eff.sourceName,
+      fromLast: eff.fromLast,
+      fallback: Math.abs(Number(s.average_amount)),
+      displayName,
+      rows,
+    });
+  }
+  return out;
+}
