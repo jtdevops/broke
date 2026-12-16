@@ -86,7 +86,8 @@ export const isTransferSend = (name?: string | null) => /\bINTERAC\s+E[- ]?TRANS
 export const isFixedAmountStream = (name?: string | null) => /\btransfer\b/i.test(name ?? "") || isTransferSend(name);
 
 // How long after its last payment an automatic (Plaid/finder) stream is considered dead rather than due.
-const STALE_AFTER: Record<string, number> = { WEEKLY: 21, BIWEEKLY: 35, SEMI_MONTHLY: 45, MONTHLY: 60, QUARTERLY: 130, ANNUALLY: 400 };
+// Monthly gets extra room for bills that pause for a couple of months (property taxes) and resume.
+const STALE_AFTER: Record<string, number> = { WEEKLY: 21, BIWEEKLY: 35, SEMI_MONTHLY: 45, MONTHLY: 140, QUARTERLY: 220, ANNUALLY: 500 };
 export function isStaleRecurring(frequency: string, lastPaymentDate: string | null | undefined, today: string) {
   const limit = STALE_AFTER[frequency];
   if (!limit || !lastPaymentDate) return false;

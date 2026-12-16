@@ -56,7 +56,7 @@ export function TagEditor({ value, onChange, all, autoFocus }: { value: string[]
       {(!!suggestions.length || typedIsNew) && (
         <div className="flex flex-wrap gap-1.5">
           {typedIsNew && (
-            <button type="button" onClick={() => add(text)} className="text-xs rounded-full px-2.5 py-1 bg-ink text-white hover:opacity-85">Create &quot;{text.trim()}&quot;</button>
+            <button type="button" onClick={() => add(text)} className="text-xs rounded-full px-2.5 py-1 bg-ink text-on-ink hover:opacity-85">Create &quot;{text.trim()}&quot;</button>
           )}
           {suggestions.map((t) => (
             <button key={t} type="button" onClick={() => add(t)} className="rounded-full hover:opacity-70"><TagChip tag={t} /></button>
@@ -110,7 +110,7 @@ export function TagButton({ tags, all, label, onSave }: { tags: string[]; all: s
         aria-label={label}
         aria-expanded={open}
         onClick={() => (open ? close() : (setDraft(tags), setOpen(true)))}
-        className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${tags.length ? "text-ink" : "hover:text-ink"}`}
+        className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${tags.length ? "text-[var(--brand)] bg-[var(--brand-soft)]" : "hover:text-ink"}`}
       >
         <TagIcon size={17} />
       </button>

@@ -86,9 +86,12 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                 {i === 0 ? "This week" : `Week ${w.number}`}
                 <span className="font-normal text-muted"> · {fmtDay(i === 0 ? w.effectiveStart : w.start)} – {fmtDay(w.end)}</span>
               </span>
-              <span className="ml-auto flex items-center gap-2 whitespace-nowrap tabular text-sm">
+              <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap tabular text-sm">
                 <span className="text-muted">{money(w.opening)} →</span>
                 <span className={`font-medium ${w.ending < 0 ? "text-bad" : ""}`}>{money(w.ending)}</span>
+                <span className={`text-xs ${w.net < 0 ? "text-muted" : "text-good"}`} title="Net change this week">
+                  ({w.net > 0 ? "+" : w.net < 0 ? "−" : ""}{money(Math.abs(w.net))})
+                </span>
                 {w.low < w.ending - 0.004 && <span className="text-xs text-muted">low {money(w.low)}</span>}
               </span>
             </button>

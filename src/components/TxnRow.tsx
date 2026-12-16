@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, NotebookPen, PiggyBank, Repeat, Trash2, Wand2, X } from "lucide-react";
+import { Ban, PiggyBank, Repeat, Trash2, Wand2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
@@ -10,10 +10,11 @@ import { Modal } from "@/components/Modal";
 import { SavingsMark } from "@/components/SavingsMark";
 import { categoryOptions, emptyRule, RuleDialog, type Draft } from "@/components/RuleForm";
 import { TagButton, TagChip, TagEditor } from "@/components/Tags";
+import { NoteButton } from "@/components/NoteButton";
 import { toast } from "@/components/Toast";
 import { nextOnDay } from "@/lib/cycle";
 import type { Category, Txn } from "@/lib/data";
-import { matchRecurring, type Rec } from "@/lib/recurring-match";
+import { matchRecurring, nearAmount, sameMerchant, type Rec } from "@/lib/recurring-match";
 import { displayName } from "@/lib/format";
 import { createClient } from "@/utils/supabase/client";
 import { useMoney } from "@/components/Money";
@@ -24,7 +25,7 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
   const { dayLabel, dateLabel, signed, money } = useMoney();
   const router = useRouter();
   const [ignored, setIgnored] = useState(t.ignored);
-  const [noteOpen, setNoteOpen] = useState(!!t.note);
+  const [note, setNote] = useState(t.note ?? "");
   const [catId, setCatId] = useState(t.category_id ?? "");
   const [sheet, setSheet] = useState(false);
   const [savingOpen, setSavingOpen] = useState(false);
@@ -114,6 +115,16 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
       });
       return router.refresh();
     }
+    // Turning it back on: reuse this merchant's hidden row instead of creating a duplicate each toggle.
+    const hidden = sameMerchant(t, recs)
+      .filter((r) => !r.active && r.status !== "TOMBSTONED" && nearAmount(Math.abs(t.amount), Math.abs(Number(r.average_amount))))
+      .sort((a, b) => Math.abs(Math.abs(t.amount) - Math.abs(Number(a.average_amount))) - Math.abs(Math.abs(t.amount) - Math.abs(Number(b.average_amount))))[0];
+    if (hidden) {
+      const { data, error } = await supabase.from("recurring").update({ active: true }).eq("id", hidden.id).select("id");
+      if (error || !data?.length) return toast("Couldn't save that. Try again.");
+      toast(`${name} counts as a recurring bill again`);
+      return router.refresh();
+    }
     const { data: me } = await supabase.auth.getUser();
     if (!me.user) return toast("Not signed in.");
     const { error } = await supabase.from("recurring").insert({
@@ -151,19 +162,9 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
             <div className="truncate max-w-[44vw] @md:max-w-48 @2xl:max-w-72">{name}</div>
             {to && <div className="text-xs text-muted">To {to}</div>}
             {(t.pending || t.manual) && <div className="text-xs text-muted">{t.pending ? "Pending" : mine ? "Added by you" : `Added by ${t.account?.owner_label}`}</div>}
-            {rec && <div className="text-xs text-muted">Recurring · {money(Number(rec.average_amount))}</div>}
+            {rec && <div className="text-xs text-[var(--brand)] font-medium">Recurring · {money(Number(rec.average_amount))}</div>}
             {!!tags.length && <div className="flex flex-wrap gap-1 mt-1">{tags.map((g) => <TagChip key={g} tag={g} />)}</div>}
-            {!mine && t.note && <div className="mt-1 text-xs text-muted">{t.note}</div>}
-            {mine && noteOpen && (
-              <input
-                defaultValue={t.note ?? ""}
-                autoFocus={!t.note}
-                placeholder="Add a note"
-                aria-label={`Note for ${name}`}
-                onBlur={(e) => e.target.value !== (t.note ?? "") && (save({ note: e.target.value || null }, () => {}), toast("Note saved"))}
-                className="mt-1 text-xs border-b border-line focus:border-ink w-56 bg-transparent"
-              />
-            )}
+            {!!note && <div className="mt-1 text-xs text-muted">{note}</div>}
           </div>
         </div>
       </td>
@@ -183,23 +184,28 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
       <td ref={actions} className="px-2 py-3 hidden @2xl:table-cell">
         {mine && <div className="flex gap-1 text-muted">
           <TagButton tags={tags} all={allTags} label={`Tags for ${name}`} onSave={saveTags} />
-          <button title="Mark as savings" aria-label={`Mark ${name} as savings`} onClick={() => setSavingOpen(true)} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink"><PiggyBank size={17} /></button>
+          <button title="Mark as savings" aria-label={`Mark ${name} as savings`} onClick={() => setSavingOpen(true)} className={`p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink ${tags.includes("Savings") ? "text-[var(--brand)] bg-[var(--brand-soft)]" : ""}`}><PiggyBank size={17} /></button>
           <button
             title={rec ? "Stop counting this as a recurring bill" : "Mark as a recurring bill"}
             aria-label={rec ? `Stop counting ${name} as a recurring bill` : `Mark ${name} as a recurring bill`}
             aria-pressed={!!rec}
             onClick={toggleRecurring}
-            className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${rec ? "text-ink" : "hover:text-ink"}`}
+            className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${rec ? "text-[var(--brand)] bg-[var(--brand-soft)]" : "hover:text-ink"}`}
           >
             <Repeat size={17} />
           </button>
-          <button title="Add a note" aria-label={`Add a note to ${name}`} onClick={() => setNoteOpen(true)} className={`p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-ink ${t.note ? "text-ink" : ""}`}><NotebookPen size={17} /></button>
+          <NoteButton name={name} note={note} onSave={(next) => {
+            const prev = note;
+            setNote(next ?? "");
+            save({ note: next }, () => setNote(prev));
+            toast(next ? "Note saved" : "Note removed");
+          }} />
           <button
             title={ignored ? "Count in totals again" : "Hide from totals"}
             aria-label={ignored ? `Count ${name} in totals again` : `Hide ${name} from totals`}
             aria-pressed={ignored}
             onClick={toggleIgnore}
-            className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${ignored ? "text-bad" : "hover:text-ink"}`}
+            className={`p-2.5 rounded-lg hover:bg-[var(--hover)] ${ignored ? "text-bad bg-[color-mix(in_srgb,var(--bad)_14%,transparent)]" : "hover:text-ink"}`}
           >
             <Ban size={17} />
           </button>

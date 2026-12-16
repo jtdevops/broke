@@ -54,8 +54,9 @@ export function findRecurring(rows: FindRow[], today: string): Found[] {
   const groups = new Map<string, FindRow[]>();
   for (const r of rows) {
     if (!r.amount || (r.category && SKIP.has(r.category))) continue;
-    // An e-Transfer send is only a recurring item when the same recipient/description repeats on
-    // schedule with the same fixed amount for at least three cycles.
+    // Outgoing Interac e-Transfers are pushed by you, not pulled by a vendor: never auto-detected.
+    // (You can still mark one as a recurring bill by hand from the transaction list.)
+    if (/\bINTERAC\s+E[- ]?TRANSFER\s+SEND\b/i.test(r.name)) continue;
     const name = cleanName(r.name);
     if (!name) continue;
     const key = `${r.amount < 0 ? "in" : "out"}:${name}`;
@@ -81,10 +82,8 @@ export function findRecurring(rows: FindRow[], today: string): Found[] {
     const counts = new Map<string | null, number>();
     for (const r of sorted) counts.set(r.category, (counts.get(r.category) ?? 0) + 1);
     const category = [...counts].sort((a, b) => b[1] - a[1])[0][0];
-    // A bill can vary (electricity); everyday spending and e-Transfer sends have to keep the same amount.
-    const send = /\bINTERAC\s+E[- ]?TRANSFER\s+SEND\b/i.test(sorted[sorted.length - 1].name);
-    if (send && !(dates.length >= 3 && near(0.03))) continue;
-    if (!((category && EVERYDAY.has(category)) || send ? near(0.03) : near(0.4))) continue;
+    // A bill can vary (electricity); everyday spending has to keep the same amount to count.
+    if (!((category && EVERYDAY.has(category)) ? near(0.03) : near(0.4))) continue;
     const last = sorted[sorted.length - 1];
     const overdue = day(today) - day(last.date);
     const status = overdue > every.days * 2 + every.slack ? "TOMBSTONED" : dates.length >= 3 ? "MATURE" : "EARLY_DETECTION";
