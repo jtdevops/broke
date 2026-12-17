@@ -10,6 +10,8 @@ export type AmountStream = {
   is_income: boolean;
   average_amount: number;
   last_amount?: number | null;
+  next_amount?: number | null;
+  next_amount_date?: string | null;
 };
 export type AmountTxn = { id: string; account_id: string | null; date: string; amount: number; name: string; merchant_name?: string | null; custom_name?: string | null };
 
@@ -77,7 +79,6 @@ export type Effective = {
   fromLast: boolean;
   candidates: AmountTxn[];
 };
-
 // An Interac e-Transfer you send to a person: fixed-amount, only recurring if repeated on schedule.
 export const isTransferSend = (name?: string | null) => /\bINTERAC\s+E[- ]?TRANSFER\s+SEND\b/i.test(name ?? "");
 

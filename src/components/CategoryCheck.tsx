@@ -42,7 +42,7 @@ function CheckItem({ t, cats, onAnswer }: { t: Row; cats: Category[]; onAnswer: 
         <Merchant name={name} logo={t.logo_url} icon={t.category?.icon} color={t.category?.color} />
         <div className="flex-1 min-w-0">
           <div className="text-sm font-medium truncate">{name}</div>
-          <div className="text-xs text-muted">{dayLabel(t.date)} · {REASON_TEXT[t.reason]}{t.same.length > 1 ? ` · ${plural(t.same.length, "transaction")} like this` : ""}</div>
+          <div className="text-xs text-muted">{dayLabel(t.date)} · {REASON_TEXT[t.reason]}{t.same.length > 1 ? ` · Largest of ${t.same.length} unchecked "${name}" rows — your answer covers all ${t.same.length}` : ""}</div>
         </div>
         <div className="text-right shrink-0">
           <div className={`text-sm tabular ${t.amount < 0 ? "text-good" : ""}`}>{signed(t.amount, t.currency)}</div>
@@ -126,7 +126,7 @@ export function CategoryCheck({ initial, cats: catsIn, onEmpty, title, closed = 
   async function sortWithAI() {
     const id = await uid();
     const all = id ? ((await fetchChecks(db(), id, undefined, 60)) as Checks).rows : checks!.rows;
-    const lines = all.map((t) => `${displayName(t)} (money ${t.amount < 0 ? "in" : "out"}, now ${t.category?.label ?? "no category"}${t.same.length > 1 ? `, ${t.same.length} like this` : ""})`);
+    const lines = all.map((t) => `${displayName(t)} (money ${t.amount < 0 ? "in" : "out"}, now ${t.category?.label ?? "no category"}${t.same.length > 1 ? `, ${t.same.length} unchecked rows with this name` : ""})`);
     ask(`Help me sort these categories. Suggest rules for what you're confident about, and ask me about anything you're not sure of.\n\nThese need checking: ${lines.join("; ")}.`);
   }
 

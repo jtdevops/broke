@@ -1,12 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useMoney } from "@/components/Money";
 import { toast } from "@/components/Toast";
+import { txnHref } from "@/lib/tx-link";
 import { createClient, updateMeta } from "@/utils/supabase/client";
 
-export type MonthTxn = { id: string; date: string; name: string; amount: number; category: string | null };
+export type MonthTxn = { id: string; date: string; name: string; amount: number; category: string | null; accountId: string | null };
 export type MonthGroup = { key: string; label: string; current: boolean; inflow: number; outflow: number; txs: MonthTxn[] };
 
 const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
@@ -159,8 +161,9 @@ export function CheckingMonths({ months, monthsCount }: { months: MonthGroup[]; 
                 </div>
                 {m.txs.length ? m.txs.map((t) => {
                   const cmp = changedOnly ? compare.get(t.id) : undefined;
-                  return (
-                    <div key={t.id} className="flex flex-wrap items-center gap-x-6 gap-y-0.5 border-t border-line py-2">
+                  const href = txnHref(t.accountId, t.date);
+                  const inner = (
+                    <>
                       <span className="w-28 shrink-0 text-xs tabular text-muted">{fmtDay(t.date)}</span>
                       <span className="flex-1 min-w-[10rem] truncate">
                         {t.name}
@@ -172,7 +175,14 @@ export function CheckingMonths({ months, monthsCount }: { months: MonthGroup[]; 
                       <span className={`w-24 shrink-0 text-right tabular ${t.amount < 0 ? "text-good" : ""}`}>
                         {t.amount < 0 ? "+" : "−"}{money(Math.abs(t.amount))}
                       </span>
-                    </div>
+                    </>
+                  );
+                  return href ? (
+                    <Link key={t.id} href={href} title="Open this transaction in Activity" className="row-hover flex flex-wrap items-center gap-x-6 gap-y-0.5 border-t border-line py-2 hover:underline">
+                      {inner}
+                    </Link>
+                  ) : (
+                    <div key={t.id} className="flex flex-wrap items-center gap-x-6 gap-y-0.5 border-t border-line py-2">{inner}</div>
                   );
                 }) : (
                   <div className="border-t border-line py-2 text-xs text-muted">No checking transactions in this month.</div>

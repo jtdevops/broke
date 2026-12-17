@@ -46,9 +46,9 @@ export type FStream = {
   id?: string; merchant_name: string; frequency: string; average_amount: number;
   next_date: string | null; ends_on?: string | null; skip_from?: string | null; skip_to?: string | null;
   is_income: boolean; account_id?: string | null; account_type?: string | null; pays_type?: string | null;
-  bill?: number | null; projected?: number | null;
+  bill?: number | null; projected?: number | null; ref_date?: string | null; next_amount?: number | null;
 };
-export type FEvent = { date: string; name: string; amount: number; kind: "pay" | "bill" | "savings"; fromStatement?: boolean };
+export type FEvent = { date: string; name: string; amount: number; kind: "pay" | "bill" | "savings"; fromStatement?: boolean; account_id?: string | null; ref_date?: string | null };
 export type FWeek = WeekInfo & { opening: number; ending: number; low: number; lowDate: string; events: FEvent[]; net: number };
 
 const DAY_STEP: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHLY: 15 };
@@ -57,6 +57,7 @@ const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate
 function addMonths(iso: string, n: number) {
   let y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)) + n;
   while (m > 12) { m -= 12; y += 1; }
+  while (m < 1) { m += 12; y -= 1; }
   const d = Math.min(Number(iso.slice(8, 10)), lastDay(y, m));
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
@@ -82,37 +83,73 @@ export function occurrences(s: FStream, today: string, until: string) {
 }
 
 /**
+ * Every occurrence between `from` and `until` for a repeating row, including ones already past that were anchored
+ * before today (next_date is always on or after today after a sync). Used so the current week shows its elapsed days.
+ */
+function occurrencesFrom(s: FStream, from: string, until: string) {
+  const out: string[] = [];
+  if (!s.next_date) return out;
+  const stop = s.ends_on && s.ends_on < until ? s.ends_on : until;
+  const days = DAY_STEP[s.frequency];
+  const months = MONTH_STEP[s.frequency];
+  if (!days && !months) return out;
+  // Walk back from next_date while occurrences stay inside [from, next_date).
+  let start = s.next_date;
+  for (let i = 0; i < 200; i++) {
+    const prev = days ? addDays(start, -days) : addMonths(start, -months);
+    if (prev < from) break;
+    start = prev;
+  }
+  let d = start;
+  for (let i = 0; i < 300 && d <= stop; i++) {
+    if (d >= from) {
+      const paused = !!s.skip_from && !!s.skip_to && d >= s.skip_from && d <= s.skip_to;
+      if (!paused) out.push(d);
+    }
+    if (days) d = addDays(d, days);
+    else d = addMonths(d, months);
+  }
+  return out;
+}
+
+/**
  * The checking account's weeks: opening/ending balance and the recurring events that move it.
  * `balance` is today's checking balance. Only rows paid from that account are included; card charges are
- * not, because the card payment from checking carries them.
+ * not, because the card payment from checking carries them. The current week lists its whole week (past days
+ * included, so they can be shown muted), but its running balance starts from today's actual balance.
  */
 export function checkingForecast(streams: FStream[], acctId: string, balance: number, today: string, startDay: number, count: number): FWeek[] {
   const weeks = forecastWeeks(today, startDay, count);
   const last = weeks[weeks.length - 1].end;
+  const first = weeks[0].start;
   const events: FEvent[] = [];
   for (const s of streams) {
     if (s.account_id !== acctId) continue;
     if (!s.is_income && s.account_type === "credit") continue;
-    const dates = occurrences(s, today, last);
+    const dates = occurrencesFrom(s, first, last);
     if (!dates.length) continue;
     const kind: FEvent["kind"] = s.is_income ? "pay" : s.pays_type === "depository" ? "savings" : "bill";
+    const firstFuture = dates.findIndex((d) => d >= today);
     dates.forEach((date, i) => {
-      const amount = s.is_income
+      const override = date === s.next_date && s.next_amount != null ? Number(s.next_amount) : null;
+      const amount = override ?? (s.is_income
         ? Number(s.average_amount)
-        : i === 0
+        : i === (firstFuture < 0 ? 0 : firstFuture)
           ? (s.bill != null ? s.bill : Number(s.average_amount))
-          : (s.projected ?? s.bill ?? Number(s.average_amount));
-      events.push({ date, name: s.merchant_name, amount: Math.abs(Number(amount)), kind });
+          : (s.projected ?? s.bill ?? Number(s.average_amount)));
+      events.push({ date, name: s.merchant_name, amount: Math.abs(Number(amount)), kind, account_id: s.account_id ?? null, ref_date: s.ref_date ?? null });
     });
   }
   let running = balance;
   return weeks.map((w) => {
     const inWeek = events
-      .filter((e) => e.date >= w.effectiveStart && e.date <= w.end)
+      .filter((e) => e.date >= w.start && e.date <= w.end)
       .sort((a, b) => a.date.localeCompare(b.date) || (a.kind === "pay" ? -1 : 1) - (b.kind === "pay" ? -1 : 1));
     const opening = running;
     let low = opening, lowDate = w.effectiveStart;
     for (const e of inWeek) {
+      // Yesterday's bills are already in today's balance, so they show but do not move the forecast.
+      if (e.date < today) continue;
       running += e.kind === "pay" ? e.amount : -e.amount;
       if (running < low) { low = running; lowDate = e.date; }
     }

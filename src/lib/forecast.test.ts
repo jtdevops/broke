@@ -28,4 +28,27 @@ assert.equal(f[1].ending, f[0].ending - 2000);
 assert.equal(f[1].net, -2000);
 assert.equal(f[2].events.find((e) => e.kind === "bill")?.amount, 900, "card bill uses the statement amount");
 assert.equal(f[2].events.filter((e) => e.kind === "pay").length, 1, "next paycheck two weeks on");
+
+// The current week lists its elapsed days too (past ones do not move the balance, which starts from today).
+const pastWeek = checkingForecast(
+  [{ merchant_name: "Weekly bill", frequency: "WEEKLY", average_amount: 50, next_date: "2026-12-15", is_income: false, account_id: "chk" }],
+  "chk", 1000, "2026-12-10", 0, 1,
+);
+// Week is Sun Dec 6 – Sat Dec 12; the bill occurred Tue Dec 8 (past) and Tue Dec 15 is next week.
+assert.deepEqual(pastWeek[0].events.map((e) => [e.date, e.amount]), [["2026-12-08", 50]]);
+assert.equal(pastWeek[0].ending, 1000, "a past bill does not move today's balance forecast");
+
+// Stepping months backwards across New Year must roll the year (Jan 2027 -> Dec 2026), never build month 00.
+const newYear = checkingForecast(
+  [
+    { merchant_name: "Property Taxes", frequency: "MONTHLY", average_amount: 680, next_date: "2027-01-01", is_income: false, account_id: "chk" },
+    { merchant_name: "Rogers", frequency: "MONTHLY", average_amount: 96, next_date: "2027-01-05", is_income: false, account_id: "chk" },
+  ],
+  "chk", 1000, "2026-12-17", 0, 5,
+);
+for (const w of newYear) {
+  for (const e of w.events) assert.match(e.date, /^\d{4}-\d{2}-\d{2}$/, `valid date: ${e.date}`);
+}
+const week1x = newYear.find((w) => w.start === "2026-12-27")!;
+assert.deepEqual(week1x.events.map((e) => [e.date, e.name]), [["2027-01-01", "Property Taxes"]]);
 console.log("forecast ok");

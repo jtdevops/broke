@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { candidatesFor, effectiveAmount, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
+import { candidatesFor, effectiveAmount, nearestOccurrence, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
 
 export type AmountRow = { id: string; date: string; name: string; amount: number; ignored: boolean };
 export type AmountDetail = {
@@ -10,7 +10,15 @@ export type AmountDetail = {
   fromLast: boolean;
   fallback: number;
   displayName: string;
+  /** The latest matching transaction, for linking a forecast row back to real activity. */
+  refId: string | null;
+  refDate: string | null;
   rows: AmountRow[];
+  nextDate: string | null;
+  /** One-off override for the next occurrence, only while it is still upcoming and not yet posted. */
+  nextAmount: number | null;
+  /** Whatever override is stored on the row, active or stale (so it can be cleared). */
+  storedNextAmount: number | null;
 };
 
 type StreamRow = AmountStream & { average_amount: number };
@@ -68,6 +76,9 @@ export async function loadRecurringAmounts(supabase: SupabaseClient, userId: str
     const rows: AmountRow[] = candidatesFor(s, txns).slice(0, 24).map((t) => ({
       id: t.id, date: t.date, name: t.custom_name || t.merchant_name || t.name, amount: Math.abs(Number(t.amount) * rate), ignored: ignored.has(t.id),
     }));
+    // The override is for the upcoming occurrence only: once a payment for that cycle is in the feed, it's spent.
+    const postedNext = !!s.next_date && eff.candidates.some((t) => nearestOccurrence(t.date, s.next_date!, s.frequency).date >= s.next_date!);
+    const overrideActive = s.next_amount != null && !!s.next_date && s.next_amount_date === s.next_date && !postedNext;
     out.set(s.id, {
       amount: eff.amount,
       sourceDate: eff.sourceDate,
@@ -75,7 +86,12 @@ export async function loadRecurringAmounts(supabase: SupabaseClient, userId: str
       fromLast: eff.fromLast,
       fallback: Math.abs(Number(s.average_amount)),
       displayName,
+      refId: eff.candidates[0]?.id ?? null,
+      refDate: eff.candidates[0]?.date ?? null,
       rows,
+      nextDate: s.next_date ?? null,
+      nextAmount: overrideActive ? Math.abs(Number(s.next_amount)) : null,
+      storedNextAmount: s.next_amount == null ? null : Math.abs(Number(s.next_amount)),
     });
   }
   return out;

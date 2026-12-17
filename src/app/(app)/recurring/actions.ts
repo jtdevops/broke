@@ -180,14 +180,33 @@ async function amountFormFor(recurringId: string): Promise<RecurringAmountForm> 
   const { supabase, user } = await getUser();
   if (!user) throw new Error("Not signed in");
   const { data: s } = await supabase.from("recurring")
-    .select("id, merchant_name, frequency, account_id, next_date, is_income, average_amount:home_average, last_amount")
-    .eq("id", recurringId).eq("user_id", user.id).maybeSingle<{ id: string; merchant_name: string; frequency: string; account_id: string | null; next_date: string | null; is_income: boolean; average_amount: number; last_amount: number | null }>();
+    .select("id, merchant_name, frequency, account_id, next_date, is_income, average_amount:home_average, last_amount, next_amount, next_amount_date")
+    .eq("id", recurringId).eq("user_id", user.id).maybeSingle<{ id: string; merchant_name: string; frequency: string; account_id: string | null; next_date: string | null; is_income: boolean; average_amount: number; last_amount: number | null; next_amount: number | null; next_amount_date: string | null }>();
   if (!s) throw new Error("Recurring item not found");
   const now = await userToday();
   const today = now.toISOString().slice(0, 10);
-  const detail = (await loadRecurringAmounts(supabase, user.id, [{ ...s, average_amount: Number(s.average_amount), last_amount: s.last_amount == null ? null : Number(s.last_amount) }], today)).get(s.id);
+  const detail = (await loadRecurringAmounts(supabase, user.id, [{ ...s, average_amount: Number(s.average_amount), last_amount: s.last_amount == null ? null : Number(s.last_amount), next_amount: s.next_amount == null ? null : Number(s.next_amount) }], today)).get(s.id);
   if (!detail) throw new Error("Couldn't read this item's payments");
   return { recurringId: s.id, merchantName: s.merchant_name, ...detail };
+}
+
+/** Set (or clear) a one-off amount for this row's next payment only; it stops applying once that payment posts. */
+export async function saveRecurringNextAmount(recurringId: string, amount: number | null): Promise<RecurringAmountForm> {
+  const { supabase, user } = await getUser();
+  if (!user) throw new Error("Not signed in");
+  const { data: s } = await supabase.from("recurring").select("id, next_date").eq("id", recurringId).eq("user_id", user.id).maybeSingle<{ id: string; next_date: string | null }>();
+  if (!s) throw new Error("Recurring item not found");
+  if (amount == null) {
+    const { error } = await supabase.from("recurring").update({ next_amount: null, next_amount_date: null }).eq("id", recurringId).eq("user_id", user.id);
+    if (error) throw new Error(error.message);
+  } else {
+    const n = Number(amount);
+    if (!Number.isFinite(n) || n <= 0) throw new Error("Enter an amount greater than 0");
+    if (!s.next_date) throw new Error("This item has no next date to override");
+    const { error } = await supabase.from("recurring").update({ next_amount: round2(n), next_amount_date: s.next_date }).eq("id", recurringId).eq("user_id", user.id);
+    if (error) throw new Error(error.message);
+  }
+  return amountFormFor(recurringId);
 }
 
 /** Payments for one recurring item and the current recurring amount (latest payment, minus ignored ones). */

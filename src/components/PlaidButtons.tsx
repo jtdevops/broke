@@ -189,8 +189,12 @@ export function SyncButton({ subtle = false }: { subtle?: boolean }) {
         setBusy(true);
         const res = await fetch("/api/plaid/sync", { method: "POST" });
         const body = await res.json().catch(() => ({}));
-        const added = (body.results ?? []).reduce((s: number, r: { added: number }) => s + r.added, 0);
-        setResult(!res.ok ? "Sync failed" : added ? `${added} new` : "Up to date");
+        const results = (body.results ?? []) as { added: number; error?: string }[];
+        const added = results.reduce((s, r) => s + r.added, 0);
+        const failed = results.find((r) => r.error);
+        setResult(!res.ok || failed
+          ? (failed?.error === "ITEM_LOGIN_REQUIRED" ? "Sign in needed" : "Sync failed")
+          : added ? `${added} new` : "Up to date");
         setBusy(false);
         router.refresh();
       }}

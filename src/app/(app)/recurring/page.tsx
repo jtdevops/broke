@@ -8,6 +8,7 @@ import { AddBill } from "@/components/AddBill";
 import { SavingsTransfers } from "@/components/SavingsTransfers";
 import { KeepStream } from "@/components/KeepStream";
 import { PaysCard } from "@/components/PaysCard";
+import { SkipNext } from "@/components/SkipNext";
 import { CardStatementButton } from "@/components/CardStatementButton";
 import { RecurringEdit } from "@/components/RecurringEdit";
 import { RecurringAmountButton } from "@/components/RecurringAmountButton";
@@ -16,6 +17,7 @@ import { loadRecurringAmounts, type AmountDetail } from "@/lib/recurring-amount-
 import { isStaleRecurring } from "@/lib/recurring-amount";
 import { cardBillAmounts, cardOpenAmounts, type Open } from "@/lib/card-bills";
 import { addDays } from "@/lib/insights";
+import { firstAfterSkip } from "@/lib/cycle";
 import { standingTransfers, type Acct as MoveAcct, type Txn as MoveTxn } from "@/lib/standing-transfers";
 import { SubscriptionAlerts } from "@/components/SubscriptionAlerts";
 import { allRows, getUser, today as userToday } from "@/lib/data";
@@ -38,6 +40,8 @@ type Stream = {
   status: string | null;
   pays_account_id: string | null;
   account_id: string | null;
+  next_amount: number | null;
+  next_amount_date: string | null;
   category: { id: string; key: string; label: string; color: string; icon: string } | null;
 };
 
@@ -54,14 +58,14 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   // Own streams and charges only; a partner's shared recurring charges are not yours to pay or cancel.
   const { data, error } = await supabase
     .from("recurring")
-    .select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, active, status, pays_account_id, account_id, category:categories(id, key, label, color, icon)")
+    .select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, active, status, pays_account_id, account_id, next_amount, next_amount_date, category:categories(id, key, label, color, icon)")
     .eq("user_id", uid)
     // Stopped streams stay in the list so they can be kept again; the Upcoming tab filters them out.
     .order("next_date", { ascending: true, nullsFirst: false });
   if (error) throw new Error(error.message);
   const streams = (data ?? []) as unknown as Stream[];
   // Each row's amount follows its latest non-ignored payment, falling back to the stored average.
-  const amounts = await loadRecurringAmounts(supabase, uid, streams.map((s) => ({ ...s, average_amount: Number(s.average_amount), last_amount: s.last_amount == null ? null : Number(s.last_amount) })), today);
+  const amounts = await loadRecurringAmounts(supabase, uid, streams.map((s) => ({ ...s, average_amount: Number(s.average_amount), last_amount: s.last_amount == null ? null : Number(s.last_amount), next_amount: s.next_amount == null ? null : Number(s.next_amount) })), today);
   const amountOf = (s: Stream) => amounts.get(s.id)?.amount ?? s.average_amount;
   // A stopped stream is not a bill any more, so only the All recurring tab shows it, and totals leave it out.
   // An automatic stream whose latest payment is far older than its rhythm (Plaid can keep a stale prediction)
@@ -212,7 +216,8 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                   {FREQ_LABEL[s.frequency] ?? s.frequency}
                   {s.next_date ? ` · next ${dayLabel(s.next_date)}` : s.last_date ? ` · last ${dayLabel(s.last_date)}` : ""}
                   {s.ends_on ? ` · ends ${dayLabel(s.ends_on)}` : ""}
-                  {s.skip_from && s.skip_to ? ` · skipped to ${dayLabel(s.skip_to)}` : ""}
+                  {s.skip_from && s.skip_to ? ` · skipped to ${dayLabel(s.next_date && s.next_date <= s.skip_to ? firstAfterSkip(s.next_date, s.frequency, s.skip_to) : s.skip_to)}` : ""}
+                  {amounts.get(s.id)?.nextAmount != null ? ` · next amount ${money(amounts.get(s.id)!.nextAmount!)}` : ""}
                 </div>
                 {(() => {
                   const to = s.pays_account_id ? accounts.find((a) => a.id === s.pays_account_id)?.name : null;
@@ -241,6 +246,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                 )}
                 {!s.is_income && <CancelActions stream={s} kind={negotiable(s.merchant_name, categoryOf(s, txns))} state={state} />}
                 <RecurringEdit id={s.id} categoryId={s.category?.id ?? null} cats={cats} isIncome={s.is_income} />
+                {!s.is_income && s.next_date && <SkipNext id={s.id} nextDate={s.next_date} skipFrom={s.skip_from} skipTo={s.skip_to} />}
                 {!bills.has(s.id) && <RecurringAmountButton recurringId={s.id} />}
                 <RecurringToggle id={s.id} active={s.active} />
               </div>

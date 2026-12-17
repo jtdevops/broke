@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useMoney } from "@/components/Money";
 import { toast } from "@/components/Toast";
+import { txnHref } from "@/lib/tx-link";
 import { WEEKDAYS, type FWeek } from "@/lib/forecast";
 import { createClient, updateMeta } from "@/utils/supabase/client";
 
@@ -11,8 +13,8 @@ const fmtDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString(
 
 // Checking forecast by calendar week: opening/ending balance and the recurring checking events in each week.
 // Shows the current week and the next ones; the current week starts open, later weeks can be opened.
-export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCount, today }: {
-  weeks: FWeek[]; accounts: { id: string; label: string }[]; accountId: string; weekStart: number; weeksCount: number; today: string;
+export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCount, today, showRunning = true }: {
+  weeks: FWeek[]; accounts: { id: string; label: string }[]; accountId: string; weekStart: number; weeksCount: number; today: string; showRunning?: boolean;
 }) {
   const { money } = useMoney();
   const [open, setOpen] = useState<Record<number, boolean>>({ 0: true });
@@ -43,7 +45,7 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
         <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
           <div>
             <div className="card-title">Checking forecast</div>
-            <p className="text-xs text-muted mt-0.5">Calendar weeks with opening and ending balances for your checking account.</p>
+            <p className="text-xs text-muted mt-0.5">Calendar weeks with opening and ending balances for your checking account, starting from today&apos;s posted balance.</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
             <label className="flex items-center gap-1.5">
@@ -73,6 +75,26 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
       </div>
       {weeks.map((w, i) => {
         const isOpen = !!open[i];
+        // Balance after each event. For the current week the opening figure is today's balance, so past rows
+        // run backwards from it; today and later rows run forward.
+        const delta = (e: FWeek["events"][number]) => (e.kind === "pay" ? e.amount : -e.amount);
+        const balances: number[] = [];
+        {
+          let bal = w.opening;
+          for (let k = 0; k < w.events.length; k++) {
+            const e = w.events[k];
+            if (e.date < today) continue;
+            bal += delta(e);
+            balances[k] = bal;
+          }
+          let back = w.opening;
+          for (let k = w.events.length - 1; k >= 0; k--) {
+            const e = w.events[k];
+            if (e.date >= today) continue;
+            balances[k] = back;
+            back -= delta(e);
+          }
+        }
         return (
           <div key={w.start} className="border-b border-line last:border-0">
             <button
@@ -84,7 +106,7 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
               {isOpen ? <ChevronDown size={15} className="text-muted shrink-0" /> : <ChevronRight size={15} className="text-muted shrink-0" />}
               <span className="font-medium whitespace-nowrap">
                 {i === 0 ? "This week" : `Week ${w.number}`}
-                <span className="font-normal text-muted"> · {fmtDay(i === 0 ? w.effectiveStart : w.start)} – {fmtDay(w.end)}</span>
+                <span className="font-normal text-muted"> · {fmtDay(w.start)} – {fmtDay(w.end)}</span>
               </span>
               <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap tabular text-sm">
                 <span className="text-muted">{money(w.opening)} →</span>
@@ -99,17 +121,52 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
               <div className="px-4 @2xl:px-6 pb-3 pl-10 @2xl:pl-14 text-sm">
                 <div className="flex justify-between py-1 text-muted">
                   <span>Opening balance</span>
-                  <span className="tabular">{money(w.opening)}</span>
+                  <span className={`tabular ${w.opening < 0 ? "text-bad font-medium" : ""}`}>{money(w.opening)}</span>
                 </div>
-                {w.events.length ? w.events.map((e, k) => (
-                  <div key={`${e.date}-${e.name}-${k}`} className="flex items-center gap-3 border-t border-line py-1.5">
-                    <span className="w-12 shrink-0 text-xs tabular text-muted">{fmtDay(e.date)}</span>
-                    <span className="flex-1 min-w-0 truncate">{e.name}</span>
-                    <span className={`tabular ${e.kind === "pay" ? "text-good" : ""}`}>
-                      {e.kind === "pay" ? "+" : "−"}{money(e.amount)}
-                    </span>
-                  </div>
-                )) : (
+                {w.events.length ? (
+                  <>
+                    {showRunning && (
+                      <div className="flex items-center gap-3 pt-1 pb-0.5 text-[11px] text-muted">
+                        <span className="w-12 shrink-0">Date</span>
+                        <span className="flex-1">Transaction</span>
+                        <span className="w-24 shrink-0 text-right">Amount</span>
+                        <span className="w-24 shrink-0 text-right">Balance after</span>
+                      </div>
+                    )}
+                    {w.events.map((e, k) => {
+                  const past = e.date < today;
+                  const href = txnHref(e.account_id, e.ref_date ?? null);
+                  const bal = balances[k] ?? w.ending;
+                  const inner = (
+                    <>
+                      <span className="w-12 shrink-0 text-xs tabular text-muted">{fmtDay(e.date)}</span>
+                      <span className="flex-1 min-w-0 truncate">
+                        {e.name}
+                        {past && <span className="text-xs"> · earlier</span>}
+                      </span>
+                      <span className={`tabular ${showRunning ? "w-24 shrink-0 text-right" : ""} ${e.kind === "pay" ? "text-good" : ""} ${past ? "text-muted" : ""}`}>
+                        {e.kind === "pay" ? "+" : "−"}{money(e.amount)}
+                      </span>
+                      {showRunning && (
+                        <span className={`w-24 shrink-0 text-right tabular text-xs ${bal < 0 ? "text-bad font-medium" : "text-muted"} ${past ? "opacity-75" : ""}`} title="Balance after this transaction">
+                          {money(bal)}
+                        </span>
+                      )}
+                    </>
+                  );
+                  return href ? (
+                    <Link key={`${e.date}-${e.name}-${k}`} href={href} title="Open the latest transaction for this row in Activity"
+                      className={`row-hover flex items-center gap-3 border-t border-line py-1.5 hover:underline ${past ? "text-muted" : ""}`}>
+                      {inner}
+                    </Link>
+                  ) : (
+                    <div key={`${e.date}-${e.name}-${k}`} className={`flex items-center gap-3 border-t border-line py-1.5 ${past ? "text-muted" : ""}`}>
+                      {inner}
+                    </div>
+                  );
+                })}
+                  </>
+                ) : (
                   <div className="border-t border-line py-1.5 text-xs text-muted">No recurring checking transactions this week.</div>
                 )}
                 {w.low < w.ending - 0.004 && (

@@ -20,7 +20,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills, opens] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
     // Two foreign keys point at accounts now, so each join names its constraint.
-    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, status, account_id, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type)").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
+    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, status, account_id, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type), next_amount, next_amount_date").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
     moneyByMonth(supabase, start),
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
@@ -52,13 +52,20 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const amts = await loadRecurringAmounts(supabase, uid, s.map((x) => ({
     id: x.id!, merchant_name: x.merchant_name, frequency: x.frequency, account_id: x.account_id,
     next_date: x.next_date, is_income: x.is_income, average_amount: Number(x.average_amount), last_amount: x.last_amount == null ? null : Number(x.last_amount),
+    next_amount: x.next_amount == null ? null : Number(x.next_amount), next_amount_date: x.next_amount_date ?? null,
   })), today);
   for (const x of s) {
     const d = amts.get(x.id ?? "");
     if (d) {
       x.average_amount = d.amount;
+      // A one-off next-payment override applies only to next_date, and not once that payment has posted.
+      x.next_amount = d.nextAmount;
+      x.next_amount_date = d.nextAmount != null ? x.next_date : null;
       // Rename rules set custom_name on the payments; carry it to the stream name used in events/forecasts.
       if (d.displayName) x.merchant_name = d.displayName;
+      // The latest matching transaction, so forecast rows can link back to real activity.
+      x.ref_date = d.refDate ?? x.last_date ?? null;
+      x.ref_id = d.refId ?? null;
     }
   }
   const liveStreams = s.filter((x) => {

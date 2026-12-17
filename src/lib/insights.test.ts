@@ -123,14 +123,15 @@ assert.ok(m.status === "ok" && m.source === "income" && Math.round(m.gross) === 
 m = matchCheck({ match: "Match up to 3%", income: "$50k-$100k" }, [], 0, null);
 assert.ok(m.status === "ok" && m.source === "profile" && m.gross === 75000);
 
-// $500 checking with $0 available (Plaid sandbox): Safe to Spend uses $0 and says it is the available balance.
+// The posted (current) balance is the account's real balance: a bank's available figure can hold back
+// pending charges or include an overdraft buffer, so it must not change cash on its own.
 const held = [acct("checking", 500, { available_balance: 0 })];
 r = safeToSpend(held, [], "2026-10-22");
-assert.equal(r.cash, 0);
+assert.equal(r.cash, 500);
 assert.equal(r.current, 500);
-assert.deepEqual(cashWords(held), { where: "checking", available: true });
+assert.deepEqual(cashWords(held), { where: "checking", available: false });
 assert.deepEqual(cashWords(accts), { where: "checking and savings", available: false });
-assert.equal(safeToSpend([acct("checking", 500)], [], "2026-10-22").cash, 500, "no available balance: the current one");
+assert.equal(safeToSpend([acct("checking", 500)], [], "2026-10-22").cash, 500, "current balance");
 
 // Typical month: full months only. History from Jul 30 leaves July out: (3240 + 3240) / 2.
 const rows = [

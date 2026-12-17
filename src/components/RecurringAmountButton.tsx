@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Modal } from "@/components/Modal";
 import { useMoney } from "@/components/Money";
 import { toast } from "@/components/Toast";
-import { getRecurringAmountForm, saveRecurringAmountIgnores, type RecurringAmountForm } from "@/app/(app)/recurring/actions";
+import { getRecurringAmountForm, saveRecurringAmountIgnores, saveRecurringNextAmount, type RecurringAmountForm } from "@/app/(app)/recurring/actions";
 
 // Lists the payments behind a recurring item's amount. The latest payment not ticked "Ignore" is the
 // recurring amount going forward; ignoring it falls back to the previous one.
@@ -15,13 +15,16 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<RecurringAmountForm | null>(null);
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
+  const [nextDraft, setNextDraft] = useState("");
   const [loading, startLoad] = useTransition();
   const [saving, setSaving] = useState(false);
+  const [savingNext, setSavingNext] = useState(false);
   const [err, setErr] = useState("");
 
   function show(f: RecurringAmountForm) {
     setForm(f);
     setIgnored(new Set(f.rows.filter((r) => r.ignored).map((r) => r.id)));
+    setNextDraft(f.nextAmount != null ? String(f.nextAmount) : "");
   }
 
   function load() {
@@ -44,6 +47,18 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
     } finally { setSaving(false); }
   }
 
+  async function saveNext(amount: number | null) {
+    setSavingNext(true); setErr("");
+    try {
+      const f = await saveRecurringNextAmount(recurringId, amount);
+      show(f);
+      toast(amount == null ? "Next payment override cleared" : "Next payment amount saved");
+      router.refresh();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't save that");
+    } finally { setSavingNext(false); }
+  }
+
   const usable = form?.rows.find((r) => !ignored.has(r.id));
   const preview = usable ? usable.amount : form?.fallback ?? 0;
   const dirty = !!form && (form.rows.some((r) => r.ignored !== ignored.has(r.id)) || [...ignored].some((id) => !form.rows.some((r) => r.id === id)));
@@ -52,8 +67,8 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
     <>
       <button type="button" onClick={load} className="text-xs text-muted hover:text-ink underline underline-offset-2">Amount history</button>
       {open && (
-        <Modal label="Recurring amount" onClose={() => setOpen(false)}>
-          <div className="p-6 space-y-4 max-w-lg">
+        <Modal label="Recurring amount" onClose={() => setOpen(false)} className="md:max-w-2xl!">
+          <div className="space-y-4">
             <div className="card-title">{form?.merchantName ?? "Recurring amount"}</div>
             {loading && !form ? <p className="text-sm text-muted">Loading…</p> : form ? (
               <>
@@ -66,24 +81,69 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
                   </p>
                 </div>
                 {form.rows.length ? (
-                  <div className="max-h-64 overflow-y-auto text-xs">
+                  <div className="max-h-96 overflow-y-auto text-sm px-4">
                     {form.rows.map((r) => {
                       const off = ignored.has(r.id);
                       return (
-                        <label key={r.id} className="flex items-center gap-2 py-1.5 border-b border-line last:border-0">
-                          <input type="checkbox" checked={off} onChange={(e) => {
-                            const next = new Set(ignored);
-                            if (e.target.checked) next.add(r.id); else next.delete(r.id);
-                            setIgnored(next);
-                          }} aria-label={`Ignore payment on ${r.date}`} />
-                          <span className="w-16 shrink-0 tabular text-muted">{r.date.slice(5)}</span>
-                          <span className={`w-24 shrink-0 tabular ${off ? "line-through text-muted" : ""}`}>{money(r.amount)}</span>
-                          <span className="text-muted">Ignore</span>
-                        </label>
+                        <div key={r.id} className="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 py-2 border-b border-line last:border-0">
+                          <span className="tabular text-muted">{r.date.slice(5)}</span>
+                          <span className={`tabular text-right ${off ? "line-through text-muted" : ""}`}>{money(r.amount)}</span>
+                          <button
+                            type="button"
+                            aria-pressed={off}
+                            title={off ? "Use this payment for the recurring amount again" : "Don't use this payment for the recurring amount"}
+                            onClick={() => {
+                              const next = new Set(ignored);
+                              if (next.has(r.id)) next.delete(r.id); else next.add(r.id);
+                              setIgnored(next);
+                            }}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${off ? "border-ink bg-ink text-on-ink" : "border-line text-ink hover:border-ink hover:bg-[var(--hover)]"}`}
+                          >
+                            {off ? "Ignored" : "Ignore"}
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
                 ) : <p className="text-sm text-muted">No matching payments found; the average is used.</p>}
+                {form.nextDate && (
+                  <div className="rounded-xl border border-line p-4 space-y-2">
+                    <div className="section-label">Next payment only</div>
+                    <p className="text-xs text-muted">
+                      Use a different amount for the {new Date(`${form.nextDate}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })} payment only
+                      (for example income after extra CPP/EI deductions). It applies until that payment shows up in Activity, then
+                      broke goes back to the latest posted payment.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number" min={0} step="0.01" inputMode="decimal"
+                        value={nextDraft}
+                        onChange={(e) => setNextDraft(e.target.value)}
+                        placeholder={money(preview)}
+                        aria-label="Next payment amount"
+                        className="select text-ink w-40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => saveNext(Number(nextDraft))}
+                        disabled={savingNext || !(Number(nextDraft) > 0)}
+                        className="btn-primary !py-1.5 text-sm"
+                      >
+                        {savingNext ? "Saving…" : "Save next amount"}
+                      </button>
+                      {form.storedNextAmount != null && (
+                        <button
+                          type="button"
+                          onClick={() => saveNext(null)}
+                          disabled={savingNext}
+                          className="btn !py-1.5 text-sm"
+                        >
+                          Clear override
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {err && <p className="text-sm text-bad">{err}</p>}
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" onClick={save} disabled={saving || !dirty} className="btn-primary !py-1.5 text-sm">{saving ? "Saving…" : "Save amount"}</button>

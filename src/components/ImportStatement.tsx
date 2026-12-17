@@ -134,7 +134,7 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
     const labels = Object.fromEntries((cats ?? []).map((c) => [c.key, c.label]));
     const rows = result.rows.map((r) => {
       const p = applyRules((rules ?? []) as Rule[], { ...r, account_id: acct });
-      return { account_id: acct, date: r.date, amount: r.amount, name: r.name, merchant_name: r.name, import_key: null, manual: true,
+      return { account_id: acct, date: r.date, amount: r.amount, name: r.name, merchant_name: r.name, import_key: null, manual: true, imported: true,
         category_id: p.category_id ?? catId[categoryKey(r.category, labels) ?? ""] ?? null, custom_name: p.custom_name ?? null, ignored: p.ignored ?? false, tags: p.tags ?? [] };
     });
     // Count rule (lib/dedupe.ts): a row is skipped when the account already holds as many rows with its date and amount,

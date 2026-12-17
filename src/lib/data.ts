@@ -22,15 +22,16 @@ export type Txn = {
   ignored: boolean;
   tags: string[];
   manual: boolean;
+  imported?: boolean;
   currency: string | null; // null = the home currency
   category_id: string | null;
   plaid_category?: string | null;
   category: Category | null;
-  account: { id: string; name: string; custom_name?: string | null; mask: string | null; included: boolean; owner_label?: string | null } | null;
+  account: { id: string; name: string; custom_name?: string | null; mask: string | null; included: boolean; owner_label?: string | null; type?: string | null } | null;
 };
 
 export const TXN_SELECT =
-  "id, date, amount, name, merchant_name, custom_name, logo_url, pending, note, ignored, tags, manual, currency, category_id, plaid_category, category:categories(id, key, label, icon, color, kind), account:accounts(id, name, custom_name, mask, included, owner_label)";
+  "id, date, amount, name, merchant_name, custom_name, logo_url, pending, note, ignored, tags, manual, imported, currency, category_id, plaid_category, category:categories(id, key, label, icon, color, kind), account:accounts(id, name, custom_name, mask, included, owner_label, type)";
 
 // Account names: the user's rename (custom_name, migration 0013) wins over the bank's name.
 export const accountName = (a: { name: string; custom_name?: string | null }) => a.custom_name || a.name;

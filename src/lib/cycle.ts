@@ -6,7 +6,7 @@
 // posted: an elapsed row whose date, name and amount came from the real bank transaction instead of the forecast.
 // bucket: the forecast date of a posted row (a bill can post a day or two before payday and still belongs to this
 // period), so perPay places the row with its period while the row shows its real date.
-export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped"; account_id?: string | null; posted?: boolean; bucket?: string };
+export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped"; account_id?: string | null; posted?: boolean; bucket?: string; ref_date?: string | null };
 export type Band = { label: string; start: string; end: string; month: string };
 export type Filled = Band & { rows: Ev[]; out: number; income: number; after: number };
 
@@ -72,6 +72,22 @@ export function addMonths(iso: string, n: number): string {
     y -= 1;
   }
   return ymd(y, m, Math.min(Number(iso.slice(8, 10)), lastDay(y, m)));
+}
+
+// One occurrence forward for a row's frequency (null for MANUAL / unknown).
+export function nextOccurrence(iso: string, frequency: string): string | null {
+  return stepDate(iso, frequency, 1);
+}
+
+// First occurrence strictly after a skipped range, following the row's own rhythm from nextDate.
+export function firstAfterSkip(nextDate: string, frequency: string, skipTo: string): string {
+  let d = nextDate;
+  for (let i = 0; i < 400 && d <= skipTo; i++) {
+    const nx = nextOccurrence(d, frequency);
+    if (!nx) break;
+    d = nx;
+  }
+  return d;
 }
 
 // One occurrence back (or forward) for a row's frequency, by days or by calendar month.

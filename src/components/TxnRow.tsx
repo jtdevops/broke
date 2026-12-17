@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban, PiggyBank, Repeat, Trash2, Wand2, X } from "lucide-react";
+import { Banknote, Ban, CreditCard, Landmark, PiggyBank, Repeat, Trash2, TrendingUp, Wand2, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Dropdown } from "@/components/Dropdown";
@@ -35,6 +35,9 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
   const name = displayName(t);
   // A partner's shared row is read-only here: RLS lets you see it, not change it.
   const mine = !t.account?.owner_label;
+  const acctType = t.account?.type;
+  const acctIcon = acctType === "credit" ? <CreditCard size={14} /> : acctType === "investment" ? <TrendingUp size={14} /> : acctType === "loan" ? <Banknote size={14} /> : <Landmark size={14} />;
+  const canDelete = t.manual && !t.imported;
   const cat = cats.find((c) => c.id === catId);
   // A charge that repeats: the row it belongs to, matched on the merchant and how much it costs.
   const rec = matchRecurring(t, recs);
@@ -150,7 +153,7 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
 
   return (
     <tr
-      onClick={(e) => narrow() && !(e.target as HTMLElement).closest("input,button,select") && setSheet(true)}
+      onClick={(e) => narrow() && !(e.target as HTMLElement).closest("input,button,select,a") && setSheet(true)}
       className={`row-hover border-b border-line last:border-0 ${ignored ? "text-muted" : ""}`}
     >
       <td className="pl-4 @2xl:pl-6 pr-2 py-3 tabular whitespace-nowrap">{dateLabel(t.date, { month: "numeric", day: "numeric" })}</td>
@@ -159,9 +162,23 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
           <Merchant name={name} logo={t.logo_url} color={cat?.color} icon={cat?.icon} />
           <div className="min-w-0">
             {/* The cell has the room; a 112px cap made every merchant look cut off on a phone. */}
-            <div className="truncate max-w-[44vw] @md:max-w-48 @2xl:max-w-72">{name}</div>
+            <div className="flex items-center gap-2">
+              <div className="truncate max-w-[44vw] @md:max-w-48 @2xl:max-w-72">{name}</div>
+              {t.account && (
+                // A full page load, like the Filters bar: a client-side query-only nav leaves the list on the old filter.
+                <a
+                  href={`/transactions?account=${t.account.id}`}
+                  title={`${mine ? t.account.name : `${t.account.name} (${t.account.owner_label})`} — show only this account`}
+                  aria-label={`Show only ${t.account.name}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="shrink-0 text-muted hover:text-ink"
+                >
+                  {acctIcon}
+                </a>
+              )}
+            </div>
             {to && <div className="text-xs text-muted">To {to}</div>}
-            {(t.pending || t.manual) && <div className="text-xs text-muted">{t.pending ? "Pending" : mine ? "Added by you" : `Added by ${t.account?.owner_label}`}</div>}
+            {t.pending && <div className="text-xs text-muted">Pending</div>}
             {rec && <div className="text-xs text-[var(--brand)] font-medium">Recurring · {money(Number(rec.average_amount))}</div>}
             {!!tags.length && <div className="flex flex-wrap gap-1 mt-1">{tags.map((g) => <TagChip key={g} tag={g} />)}</div>}
             {!!note && <div className="mt-1 text-xs text-muted">{note}</div>}
@@ -209,7 +226,7 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
           >
             <Ban size={17} />
           </button>
-          {t.manual && <button title="Delete" aria-label={`Delete ${name}`} onClick={remove} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-bad"><Trash2 size={17} /></button>}
+          {canDelete && <button title={`Delete · ${mine ? "Added by you" : `Added by ${t.account?.owner_label}`}`} aria-label={`Delete ${name}`} onClick={remove} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-bad"><Trash2 size={17} /></button>}
         </div>}
       </td>
       <td className={`pl-2 ${balance == null && period == null ? "pr-4 @2xl:pr-6" : "pr-2"} py-3 text-right tabular font-medium whitespace-nowrap ${t.amount < 0 ? "text-good" : ""} ${ignored ? "line-through text-muted" : ""}`}>
@@ -263,7 +280,7 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
             </label>
             <button onClick={toggleRecurring} className="btn w-full !py-2.5">{rec ? "Stop counting this as recurring" : "Mark as a recurring bill"}</button>
             <button onClick={toggleIgnore} className="btn w-full !py-2.5">{ignored ? "Count in totals again" : "Hide from totals"}</button>
-            {t.manual && <button onClick={remove} className="btn w-full !py-2.5 text-bad">Delete transaction</button>}
+            {canDelete && <button onClick={remove} className="btn w-full !py-2.5 text-bad">Delete transaction</button>}
           </>
         ) : (
           <div className="space-y-3 text-sm">

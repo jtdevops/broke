@@ -5,6 +5,7 @@ import { addMonths, payCycle, perPay, previousOccurrence, type Ev } from "@/lib/
 import { checkingForecast, type FStream } from "@/lib/forecast";
 import { WeeklyForecast } from "@/components/WeeklyForecast";
 import { PayPeriods } from "@/components/PayPeriods";
+import { ShowRunning } from "@/components/ShowRunning";
 import { CheckingMonths, type MonthGroup } from "@/components/CheckingMonths";
 import { consolidateEarlier, type PostedTxn } from "@/lib/posted-match";
 import { getUser, today as userToday } from "@/lib/data";
@@ -41,7 +42,7 @@ export default async function Cycle() {
   const now = await userToday();
   const today = ymd(now);
   const until = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 0)).toISOString().slice(0, 10);
-  const profile = (user!.user_metadata?.profile ?? {}) as { match?: string; income?: string; reserve?: Reserve; forecast?: { weekStart?: number; weeks?: number; accountId?: string; months?: number } };
+  const profile = (user!.user_metadata?.profile ?? {}) as { match?: string; income?: string; reserve?: Reserve; forecast?: { weekStart?: number; weeks?: number; accountId?: string; months?: number; runningBalances?: boolean } };
   const { safe: { cash }, streams } = await cashInsights(supabase, profile, { userId: user!.id, today });
   const { data: depRows } = await supabase.from("accounts")
     .select("id, name, custom_name, type, subtype, included, bal:home_balance").eq("user_id", user!.id).eq("type", "depository").order("name");
@@ -51,9 +52,12 @@ export default async function Cycle() {
   const fc = profile.forecast ?? {};
   const weekStart = Number.isInteger(fc.weekStart) && fc.weekStart! >= 0 && fc.weekStart! <= 6 ? fc.weekStart! : 0;
   const weeksCount = Number.isInteger(fc.weeks) && fc.weeks! >= 2 && fc.weeks! <= 8 ? fc.weeks! : 4;
+  const showRunning = fc.runningBalances !== false;
   const fAcct = forecastAccts.find((a) => a.id === fc.accountId) ?? forecastAccts[0];
+  // Start from the posted (current) balance, matching what the bank shows as the account balance.
+  const fBal = Number(fAcct?.bal ?? 0);
   const fWeeks = fAcct
-    ? checkingForecast(streams as unknown as FStream[], fAcct.id, Number(fAcct.bal ?? 0), today, weekStart, weeksCount)
+    ? checkingForecast(streams as unknown as FStream[], fAcct.id, fBal, today, weekStart, weeksCount)
     : [];
 
   const events: Ev[] = [];
@@ -84,7 +88,7 @@ export default async function Cycle() {
     const dates = [...earlier(s.next_date, s.frequency), ...occurrences(s.next_date, s.frequency, eventFrom, until, s.ends_on)];
     if (s.is_income) {
       if (!isPaycheck(s)) continue;
-      for (const date of dates) events.push({ name: s.merchant_name, date, amount: Number(s.average_amount), kind: "pay", account_id: s.account_id ?? null });
+      for (const date of dates) events.push({ name: s.merchant_name, date, amount: date === s.next_date && s.next_amount != null ? Number(s.next_amount) : Number(s.average_amount), kind: "pay", account_id: s.account_id ?? null, ref_date: s.ref_date ?? s.last_date ?? null });
     } else {
       // A charge on a card is not a bank outflow. The card bill carries it, and that one leaves the bank.
       if (s.account_type === "credit") continue;
@@ -93,7 +97,7 @@ export default async function Cycle() {
       // the last statement is a far better guess than a trailing average the card has outgrown.
       // A skipped stretch keeps its place in the week, greyed, and moves no money.
       dates.forEach((date, i) =>
-        events.push({ name: s.merchant_name, date, amount: i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill", account_id: s.account_id ?? null }),
+        events.push({ name: s.merchant_name, date, amount: date === s.next_date && s.next_amount != null ? Number(s.next_amount) : i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill", account_id: s.account_id ?? null, ref_date: s.ref_date ?? s.last_date ?? null }),
       );
     }
   }
@@ -141,11 +145,11 @@ export default async function Cycle() {
   const monthsCount = Number.isInteger(fc.months) && fc.months! >= 2 && fc.months! <= 12 ? fc.months! : 2;
   const monthKeys = Array.from({ length: monthsCount }, (_, i) => addMonths(`${monthKey}-01`, -i).slice(0, 7));
   const chkIds = (forecastAccts.length ? forecastAccts : dep.filter((a) => a.included)).map((a) => a.id);
-  const monthRows: { id: string; date: string; amount: number; name: string; merchant_name: string | null; custom_name: string | null; category: { label: string } | { label: string }[] | null }[] = [];
+  const monthRows: { id: string; account_id: string; date: string; amount: number; name: string; merchant_name: string | null; custom_name: string | null; category: { label: string } | { label: string }[] | null }[] = [];
   if (chkIds.length) {
     for (let from = 0; ; from += 1000) {
       const { data } = await supabase.from("transactions")
-        .select("id, date, amount, name, merchant_name, custom_name, category:categories(label)")
+        .select("id, account_id, date, amount, name, merchant_name, custom_name, category:categories(label)")
         .eq("user_id", user!.id).eq("ignored", false).in("account_id", chkIds)
         .gte("date", `${monthKeys[monthKeys.length - 1]}-01`).lte("date", today)
         .order("date").order("id").range(from, from + 999);
@@ -168,16 +172,27 @@ export default async function Cycle() {
     const amt = Number(t.amount);
     if (amt < 0) g.inflow += Math.abs(amt); else g.outflow += amt;
     const cat = Array.isArray(t.category) ? t.category[0] : t.category;
-    g.txs.push({ id: t.id, date: t.date, name: (t.custom_name || t.merchant_name || t.name).trim(), amount: amt, category: cat?.label ?? null });
+    g.txs.push({ id: t.id, date: t.date, name: (t.custom_name || t.merchant_name || t.name).trim(), amount: amt, category: cat?.label ?? null, accountId: t.account_id });
   }
   const monthGroups = monthKeys.map((k) => byMonth.get(k)!).filter(Boolean);
 
+  // Opening bank balance at the start of the first pay period, backed out from today's balance by the
+  // past items on the forecast account. Pay to pay then runs that balance forward through every item.
+  const paySigned = (e: Ev) => (e.kind === "pay" ? e.amount : e.kind === "skipped" ? 0 : -e.amount);
+  const payFrom = periods[0]?.pay ?? today;
+  const payOpening = fAcct
+    ? fBal - allEvents.filter((e) => e.date >= payFrom && e.date < today && (!e.account_id || e.account_id === fAcct.id)).reduce((s, e) => s + paySigned(e), 0)
+    : 0;
+
   return (
     <div className="space-y-6 max-w-5xl">
-      <p className="text-sm text-muted max-w-3xl">
-        Every bill broke knows about, in the week it lands, with what is left after each week. Card payments use the card&apos;s own statement, worked out from its charges by date, so a total may differ from the official statement when charges mix transaction dates and post dates.
-        To <Link href="/recurring" className="underline underline-offset-2">Recurring</Link> to add a bill that never repeats in your feed.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-x-5 gap-y-2 max-w-5xl">
+        <p className="text-sm text-muted max-w-3xl">
+          Every bill broke knows about, in the week it lands, with what is left after each week. Card payments use the card&apos;s own statement, worked out from its charges by date, so a total may differ from the official statement when charges mix transaction dates and post dates.
+          To <Link href="/recurring" className="underline underline-offset-2">Recurring</Link> to add a bill that never repeats in your feed.
+        </p>
+        <ShowRunning on={showRunning} />
+      </div>
 
       <section className="card grid grid-cols-2 @md:grid-cols-4 divide-y @md:divide-y-0 @md:divide-x divide-line">
         {[
@@ -202,6 +217,7 @@ export default async function Cycle() {
           weekStart={weekStart}
           weeksCount={weeksCount}
           today={today}
+          showRunning={showRunning}
         />
       )}
 
@@ -216,7 +232,7 @@ export default async function Cycle() {
         </p>
       </section>
 
-      {!!periods.length && <PayPeriods periods={periods} today={today} />}
+      {!!periods.length && <PayPeriods periods={periods} today={today} showRunning={showRunning} openingBalance={payOpening} />}
 
       <CheckingMonths months={monthGroups} monthsCount={monthsCount} />
 
