@@ -3,6 +3,7 @@
 import { Wrench, Bot, Check, CircleAlert, X, Database, Landmark, Link2, Palette, RefreshCw, SlidersHorizontal, User, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { ClearMyData, ClearTestData, RemoveTest } from "@/components/ClearTestData";
+import { ExportData } from "./ExportData";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { modelOptions, saveChoice } from "@/components/Assistant";
@@ -126,6 +127,11 @@ export function Settings({ signedIn, local, folder, repo, update, email, profile
         )}
         {group === "improve" && update && <Card title="A new version of broke is ready" what={folder ? "Your changes stay. Stop broke first, then run this in your broke folder, and start broke again." : "Use Get the latest broke below. Your changes stay."}>{folder && <code className="block font-mono text-[13px] rounded-lg border border-line px-3 py-2">npm run update</code>}</Card>}
         {group === "improve" && <ImproveCard folder={folder} repo={repo} />}
+        {group === "database" && (
+          <Card title="Export and import" what="Download everything to move to another broke, or restore an export here. Bank connection tokens are included so you don't have to reconnect.">
+            <ExportData />
+          </Card>
+        )}
         {group === "database" && (
           <Card title="Clear my data" what="Disconnects every bank and deletes your accounts, transactions, bills, budgets, rules, plans and chats. Your sign-in, profile answers and AI connection stay. Only your own data is touched.">
             <ClearMyData />
@@ -260,7 +266,7 @@ function ModelCard() {
       {!data ? (
         <div className="h-10 max-w-sm rounded-xl bg-canvas animate-pulse" aria-busy="true" />
       ) : (
-        <div className="max-w-sm">
+        <div className="max-w-sm flex flex-wrap items-center gap-x-4 gap-y-2">
           <Dropdown label="Model" value={encode(choice)} onChange={pick} options={modelOptions(data.providers)} />
           <Link href="/connect-ai" className="text-sm underline underline-offset-4">Connect your AI</Link>
         </div>

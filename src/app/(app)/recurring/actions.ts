@@ -1,6 +1,7 @@
 "use server";
 
 import { getUser, today as userToday } from "@/lib/data";
+import { nextOccurrence } from "@/lib/cycle";
 import { statementPeriod } from "@/lib/card-bill";
 import { reconcileStatement, isCardPayment, type StmtTxn } from "@/lib/card-statement";
 import { reconcilePastCardStatements, type AutoReconcileResult } from "@/lib/card-statement-sync";
@@ -190,11 +191,11 @@ async function amountFormFor(recurringId: string): Promise<RecurringAmountForm> 
   return { recurringId: s.id, merchantName: s.merchant_name, ...detail };
 }
 
-/** Set (or clear) a one-off amount for this row's next payment only; it stops applying once that payment posts. */
-export async function saveRecurringNextAmount(recurringId: string, amount: number | null): Promise<RecurringAmountForm> {
+/** Set (or clear) a one-off amount for one upcoming payment date; it stops applying once that payment posts. */
+export async function saveRecurringNextAmount(recurringId: string, amount: number | null, date?: string | null): Promise<RecurringAmountForm> {
   const { supabase, user } = await getUser();
   if (!user) throw new Error("Not signed in");
-  const { data: s } = await supabase.from("recurring").select("id, next_date").eq("id", recurringId).eq("user_id", user.id).maybeSingle<{ id: string; next_date: string | null }>();
+  const { data: s } = await supabase.from("recurring").select("id, next_date, frequency").eq("id", recurringId).eq("user_id", user.id).maybeSingle<{ id: string; next_date: string | null; frequency: string }>();
   if (!s) throw new Error("Recurring item not found");
   if (amount == null) {
     const { error } = await supabase.from("recurring").update({ next_amount: null, next_amount_date: null }).eq("id", recurringId).eq("user_id", user.id);
@@ -203,7 +204,16 @@ export async function saveRecurringNextAmount(recurringId: string, amount: numbe
     const n = Number(amount);
     if (!Number.isFinite(n) || n <= 0) throw new Error("Enter an amount greater than 0");
     if (!s.next_date) throw new Error("This item has no next date to override");
-    const { error } = await supabase.from("recurring").update({ next_amount: round2(n), next_amount_date: s.next_date }).eq("id", recurringId).eq("user_id", user.id);
+    // Only an actual upcoming occurrence can carry the one-off amount.
+    const allowed: string[] = [];
+    let d: string | null = s.next_date;
+    for (let i = 0; i < 12 && d; i++) {
+      allowed.push(d);
+      d = nextOccurrence(d, s.frequency);
+    }
+    const chosen = date || s.next_date;
+    if (!allowed.includes(chosen)) throw new Error("Pick one of the upcoming payment dates");
+    const { error } = await supabase.from("recurring").update({ next_amount: round2(n), next_amount_date: chosen }).eq("id", recurringId).eq("user_id", user.id);
     if (error) throw new Error(error.message);
   }
   return amountFormFor(recurringId);

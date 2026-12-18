@@ -16,6 +16,7 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
   const [form, setForm] = useState<RecurringAmountForm | null>(null);
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [nextDraft, setNextDraft] = useState("");
+  const [nextDateChoice, setNextDateChoice] = useState("");
   const [loading, startLoad] = useTransition();
   const [saving, setSaving] = useState(false);
   const [savingNext, setSavingNext] = useState(false);
@@ -25,6 +26,7 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
     setForm(f);
     setIgnored(new Set(f.rows.filter((r) => r.ignored).map((r) => r.id)));
     setNextDraft(f.nextAmount != null ? String(f.nextAmount) : "");
+    setNextDateChoice(f.nextAmountDate ?? f.nextDates[0] ?? f.nextDate ?? "");
   }
 
   function load() {
@@ -47,12 +49,12 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
     } finally { setSaving(false); }
   }
 
-  async function saveNext(amount: number | null) {
+  async function saveNext(amount: number | null, date: string | null) {
     setSavingNext(true); setErr("");
     try {
-      const f = await saveRecurringNextAmount(recurringId, amount);
+      const f = await saveRecurringNextAmount(recurringId, amount, date);
       show(f);
-      toast(amount == null ? "Next payment override cleared" : "Next payment amount saved");
+      toast(amount == null ? "One-time amount cleared" : "One-time amount saved");
       router.refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Couldn't save that");
@@ -106,35 +108,46 @@ export function RecurringAmountButton({ recurringId }: { recurringId: string }) 
                     })}
                   </div>
                 ) : <p className="text-sm text-muted">No matching payments found; the average is used.</p>}
-                {form.nextDate && (
+                {form.nextDates.length > 0 && (
                   <div className="rounded-xl border border-line p-4 space-y-2">
-                    <div className="section-label">Next payment only</div>
+                    <div className="section-label">One-time payment amount</div>
                     <p className="text-xs text-muted">
-                      Use a different amount for the {new Date(`${form.nextDate}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })} payment only
-                      (for example income after extra CPP/EI deductions). It applies until that payment shows up in Activity, then
-                      broke goes back to the latest posted payment.
+                      Use a different amount for one upcoming payment only (for example income after extra CPP/EI deductions).
+                      Pick which payment it applies to; it stays until that payment shows up in Activity, then broke goes back to the latest posted payment.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        aria-label="Payment date"
+                        value={nextDateChoice}
+                        onChange={(e) => setNextDateChoice(e.target.value)}
+                        className="select text-ink"
+                      >
+                        {form.nextDates.map((d) => (
+                          <option key={d} value={d}>
+                            {new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}
+                          </option>
+                        ))}
+                      </select>
                       <input
                         type="number" min={0} step="0.01" inputMode="decimal"
                         value={nextDraft}
                         onChange={(e) => setNextDraft(e.target.value)}
                         placeholder={money(preview)}
-                        aria-label="Next payment amount"
+                        aria-label="One-time payment amount"
                         className="select text-ink w-40"
                       />
                       <button
                         type="button"
-                        onClick={() => saveNext(Number(nextDraft))}
-                        disabled={savingNext || !(Number(nextDraft) > 0)}
+                        onClick={() => saveNext(Number(nextDraft), nextDateChoice || null)}
+                        disabled={savingNext || !(Number(nextDraft) > 0) || !nextDateChoice}
                         className="btn-primary !py-1.5 text-sm"
                       >
-                        {savingNext ? "Saving…" : "Save next amount"}
+                        {savingNext ? "Saving…" : "Save one-time amount"}
                       </button>
                       {form.storedNextAmount != null && (
                         <button
                           type="button"
-                          onClick={() => saveNext(null)}
+                          onClick={() => saveNext(null, null)}
                           disabled={savingNext}
                           className="btn !py-1.5 text-sm"
                         >

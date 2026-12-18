@@ -14,6 +14,7 @@ export type PostedTxn = {
 const day = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 864e5;
 const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const WINDOW = 5; // days either side of the forecast date a posted row can land
+const AMOUNT_WINDOW = 21; // a near-exact amount can drift further; the date is rarely consistent month to month
 
 /**
  * The elapsed part of a period comes from the bank when it is there. Rows dated before `today` are matched
@@ -36,14 +37,15 @@ export function consolidateEarlier<T extends ForecastRow>(rows: T[], txns: Poste
       if (row.account_id && t.account_id !== row.account_id) continue;
       const amt = Math.abs(Number(t.amount));
       if (wantIn ? Number(t.amount) >= 0 : Number(t.amount) <= 0) continue;
+      const amtDiff = Math.abs(amt - row.amount);
+      const exactAmt = amtDiff <= Math.max(1, row.amount * 0.01);
       const dayDiff = Math.abs(day(t.date) - day(row.date));
-      if (dayDiff > WINDOW) continue;
+      if (dayDiff > (exactAmt ? AMOUNT_WINDOW : WINDOW)) continue;
       const got = clean(`${t.merchant_name || ""} ${t.name}`.trim());
       const nameMatch = !!want && !!got && (got === want || got.includes(want) || want.includes(got));
-      const amtDiff = Math.abs(amt - row.amount);
       const close = amtDiff <= Math.max(2, row.amount * 0.02);
       const loose = dayDiff <= 2 && amtDiff <= Math.max(10, row.amount * 0.35);
-      if (!nameMatch && !close && !loose) continue;
+      if (!exactAmt && !nameMatch && !close && !loose) continue;
       const better = !best || (nameMatch && !best.nameMatch)
         || (nameMatch === best.nameMatch && amtDiff < best.amtDiff - 0.005)
         || (nameMatch === best.nameMatch && Math.abs(amtDiff - best.amtDiff) <= 0.005 && dayDiff < best.dayDiff);

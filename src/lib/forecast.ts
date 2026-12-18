@@ -46,9 +46,9 @@ export type FStream = {
   id?: string; merchant_name: string; frequency: string; average_amount: number;
   next_date: string | null; ends_on?: string | null; skip_from?: string | null; skip_to?: string | null;
   is_income: boolean; account_id?: string | null; account_type?: string | null; pays_type?: string | null;
-  bill?: number | null; projected?: number | null; ref_date?: string | null; next_amount?: number | null;
+  bill?: number | null; projected?: number | null; ref_date?: string | null; next_amount?: number | null; next_amount_date?: string | null; posted_today?: boolean | null;
 };
-export type FEvent = { date: string; name: string; amount: number; kind: "pay" | "bill" | "savings"; fromStatement?: boolean; account_id?: string | null; ref_date?: string | null };
+export type FEvent = { date: string; name: string; amount: number; kind: "pay" | "bill" | "savings"; fromStatement?: boolean; account_id?: string | null; ref_date?: string | null; posted_today?: boolean };
 export type FWeek = WeekInfo & { opening: number; ending: number; low: number; lowDate: string; events: FEvent[]; net: number };
 
 const DAY_STEP: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHLY: 15 };
@@ -131,13 +131,13 @@ export function checkingForecast(streams: FStream[], acctId: string, balance: nu
     const kind: FEvent["kind"] = s.is_income ? "pay" : s.pays_type === "depository" ? "savings" : "bill";
     const firstFuture = dates.findIndex((d) => d >= today);
     dates.forEach((date, i) => {
-      const override = date === s.next_date && s.next_amount != null ? Number(s.next_amount) : null;
+      const override = s.next_amount != null && date === s.next_amount_date ? Number(s.next_amount) : null;
       const amount = override ?? (s.is_income
         ? Number(s.average_amount)
         : i === (firstFuture < 0 ? 0 : firstFuture)
           ? (s.bill != null ? s.bill : Number(s.average_amount))
           : (s.projected ?? s.bill ?? Number(s.average_amount)));
-      events.push({ date, name: s.merchant_name, amount: Math.abs(Number(amount)), kind, account_id: s.account_id ?? null, ref_date: s.ref_date ?? null });
+      events.push({ date, name: s.merchant_name, amount: Math.abs(Number(amount)), kind, account_id: s.account_id ?? null, ref_date: s.ref_date ?? null, posted_today: !!s.posted_today });
     });
   }
   let running = balance;
@@ -150,6 +150,8 @@ export function checkingForecast(streams: FStream[], acctId: string, balance: nu
     for (const e of inWeek) {
       // Yesterday's bills are already in today's balance, so they show but do not move the forecast.
       if (e.date < today) continue;
+      // A row whose matching transaction already posted today is in today's balance too.
+      if (e.date === today && (e.ref_date === e.date || e.posted_today)) continue;
       running += e.kind === "pay" ? e.amount : -e.amount;
       if (running < low) { low = running; lowDate = e.date; }
     }

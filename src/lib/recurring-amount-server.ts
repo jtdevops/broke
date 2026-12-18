@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { candidatesFor, effectiveAmount, nearestOccurrence, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
+import { candidatesFor, effectiveAmount, isFixedAmountStream, nearestOccurrence, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
+import { nextOccurrence } from "@/lib/cycle";
 
 export type AmountRow = { id: string; date: string; name: string; amount: number; ignored: boolean };
 export type AmountDetail = {
@@ -13,10 +14,15 @@ export type AmountDetail = {
   /** The latest matching transaction, for linking a forecast row back to real activity. */
   refId: string | null;
   refDate: string | null;
+  /** True when an occurrence dated today already matches a posted transaction today (already in today's balance). */
+  todayPosted: boolean;
   rows: AmountRow[];
   nextDate: string | null;
-  /** One-off override for the next occurrence, only while it is still upcoming and not yet posted. */
+  /** One-off override for one upcoming occurrence, only while that cycle is still upcoming and not yet posted. */
   nextAmount: number | null;
+  nextAmountDate: string | null;
+  /** Upcoming occurrence dates this row can put the override on (first 8). */
+  nextDates: string[];
   /** Whatever override is stored on the row, active or stale (so it can be cleared). */
   storedNextAmount: number | null;
 };
@@ -76,9 +82,36 @@ export async function loadRecurringAmounts(supabase: SupabaseClient, userId: str
     const rows: AmountRow[] = candidatesFor(s, txns).slice(0, 24).map((t) => ({
       id: t.id, date: t.date, name: t.custom_name || t.merchant_name || t.name, amount: Math.abs(Number(t.amount) * rate), ignored: ignored.has(t.id),
     }));
-    // The override is for the upcoming occurrence only: once a payment for that cycle is in the feed, it's spent.
-    const postedNext = !!s.next_date && eff.candidates.some((t) => nearestOccurrence(t.date, s.next_date!, s.frequency).date >= s.next_date!);
-    const overrideActive = s.next_amount != null && !!s.next_date && s.next_amount_date === s.next_date && !postedNext;
+    // The override is for one upcoming occurrence only: once a payment for that cycle is in the feed, it's spent.
+    const od = s.next_amount_date ?? null;
+    const postedOverrideCycle = !!od && eff.candidates.some((t) => nearestOccurrence(t.date, od, s.frequency).date >= od);
+    const overrideActive = s.next_amount != null && !!od && (!s.next_date || od >= s.next_date) && !postedOverrideCycle;
+    const nextDates: string[] = [];
+    if (s.next_date) {
+      let d: string | null = s.next_date;
+      for (let i = 0; i < 12 && d; i++) {
+        if (d >= today) nextDates.push(d);
+        d = nextOccurrence(d, s.frequency);
+        if (nextDates.length >= 8) break;
+      }
+      if (!nextDates.length) nextDates.push(s.next_date);
+    }
+    // An occurrence due today can already be in today's posted balance. Name matching catches most rows;
+    // for transfers tracked by hand the bank line ("TRANSFER OUT") doesn't carry the row's label, so fall
+    // back to a same-account transaction today with the same direction and a close amount.
+    const expectedToday = isFixedAmountStream(s.merchant_name) ? Math.abs(Number(s.last_amount ?? s.average_amount)) : eff.amount;
+    const dueToday = !!s.next_date && !!s.frequency && nearestOccurrence(today, s.next_date, s.frequency).date === today;
+    let todayTxn = eff.candidates.find((t) => t.date === today) ?? null;
+    if (!todayTxn && dueToday) {
+      const wantIn = !!s.is_income;
+      todayTxn = txns.find((t) =>
+        t.date === today
+        && (!s.account_id || !t.account_id || t.account_id === s.account_id)
+        && (wantIn ? Number(t.amount) < 0 : Number(t.amount) > 0)
+        && Math.abs(Math.abs(Number(t.amount)) * rate - expectedToday) <= Math.max(1, expectedToday * 0.02)
+      ) ?? null;
+    }
+    const refTxn = todayTxn ?? eff.candidates[0] ?? null;
     out.set(s.id, {
       amount: eff.amount,
       sourceDate: eff.sourceDate,
@@ -86,11 +119,14 @@ export async function loadRecurringAmounts(supabase: SupabaseClient, userId: str
       fromLast: eff.fromLast,
       fallback: Math.abs(Number(s.average_amount)),
       displayName,
-      refId: eff.candidates[0]?.id ?? null,
-      refDate: eff.candidates[0]?.date ?? null,
+      refId: refTxn?.id ?? null,
+      refDate: refTxn?.date ?? null,
+      todayPosted: !!todayTxn,
       rows,
       nextDate: s.next_date ?? null,
+      nextDates,
       nextAmount: overrideActive ? Math.abs(Number(s.next_amount)) : null,
+      nextAmountDate: overrideActive ? od : null,
       storedNextAmount: s.next_amount == null ? null : Math.abs(Number(s.next_amount)),
     });
   }

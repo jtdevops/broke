@@ -179,7 +179,16 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
             </div>
             {to && <div className="text-xs text-muted">To {to}</div>}
             {t.pending && <div className="text-xs text-muted">Pending</div>}
-            {rec && <div className="text-xs text-[var(--brand)] font-medium">Recurring · {money(Number(rec.average_amount))}</div>}
+            {rec && (
+              <a
+                href={`/recurring?tab=all#recurring-${rec.id}`}
+                onClick={(e) => e.stopPropagation()}
+                title="Open this in All recurring"
+                className="inline-block text-xs text-[var(--brand)] font-medium hover:underline"
+              >
+                Recurring · {money(Number(rec.average_amount))}
+              </a>
+            )}
             {!!tags.length && <div className="flex flex-wrap gap-1 mt-1">{tags.map((g) => <TagChip key={g} tag={g} />)}</div>}
             {!!note && <div className="mt-1 text-xs text-muted">{note}</div>}
           </div>

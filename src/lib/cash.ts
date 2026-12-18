@@ -58,14 +58,16 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
     const d = amts.get(x.id ?? "");
     if (d) {
       x.average_amount = d.amount;
-      // A one-off next-payment override applies only to next_date, and not once that payment has posted.
+      // A one-off override applies only to its chosen occurrence date, and not once that payment has posted.
       x.next_amount = d.nextAmount;
-      x.next_amount_date = d.nextAmount != null ? x.next_date : null;
+      x.next_amount_date = d.nextAmount != null ? d.nextAmountDate : null;
       // Rename rules set custom_name on the payments; carry it to the stream name used in events/forecasts.
       if (d.displayName) x.merchant_name = d.displayName;
       // The latest matching transaction, so forecast rows can link back to real activity.
       x.ref_date = d.refDate ?? x.last_date ?? null;
       x.ref_id = d.refId ?? null;
+      // A due-today occurrence already matching a posted transaction today is inside today's balance.
+      x.posted_today = d.todayPosted;
     }
   }
   const liveStreams = s.filter((x) => {

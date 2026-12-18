@@ -13,6 +13,8 @@ import { FEEDS, isFeed, type FeedId } from "@/lib/providers/feeds";
 export const akahuTokens = (env: Record<string, string | undefined> = process.env): Tokens | null =>
   !isPlaceholder(env.AKAHU_APP_TOKEN) && !isPlaceholder(env.AKAHU_USER_TOKEN) ? { app: env.AKAHU_APP_TOKEN!, user: env.AKAHU_USER_TOKEN! } : null;
 const plaidKeys = () => !isPlaceholder(process.env.PLAID_CLIENT_ID) && !isPlaceholder(process.env.PLAID_SECRET);
+/** Which Plaid env vars are missing or still placeholders (names only). */
+const plaidMissingVars = () => ["PLAID_CLIENT_ID", "PLAID_SECRET"].filter((k) => isPlaceholder(process.env[k]));
 
 export const configured = (p: Provider) => p === "csv" || p === "simplefin" || (p === "plaid" ? plaidKeys() : p === "akahu" ? !!akahuTokens() : isFeed(p) && FEEDS[p].envKeys.every((k) => !isPlaceholder(process.env[k])));
 
@@ -42,6 +44,8 @@ export function addChoices(country?: string | null, alsoNz = false) {
     demo: !configured("plaid"),
     // The country has Plaid banks but this copy has no Plaid keys yet: offer the bank card anyway, pointing at Setup.
     plaidMissing: countryOf(code).providers.includes("plaid") && !configured("plaid"),
+    // Names of the unset Plaid env vars, so the card can say why it is unavailable.
+    plaidMissingEnv: countryOf(code).providers.includes("plaid") && !configured("plaid") ? plaidMissingVars() : [],
     // NZ without Akahu keys: say where to add them.
     akahuMissing: (countryOf(code).providers.includes("akahu") || alsoNz) && !configured("akahu"),
     // Lives elsewhere but also banks in NZ (Settings, money profile): the NZ option beside their own.

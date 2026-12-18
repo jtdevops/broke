@@ -112,7 +112,7 @@ export default async function Dashboard() {
     supabase.from("transactions").select(TXN_SELECT).eq("user_id", uid).order("date", { ascending: false }).order("id").limit(5),
     supabase.from("accounts").select("type, subtype, current_balance:home_balance, included").eq("user_id", uid),
     supabase.rpc("fx_missing"),
-    supabase.from("recurring").select("id, merchant_name, logo_url, frequency, average_amount:home_average, next_date, account_id").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(4),
+    supabase.from("recurring").select("id, merchant_name, logo_url, frequency, average_amount:home_average, last_amount, next_amount, next_amount_date, next_date, account_id").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(10),
     moneyByMonth(supabase, ymd(monthStart(now))),
     categories(),
     // A card payment's own statement, when it is linked to the card, beats its average.
@@ -122,11 +122,18 @@ export default async function Dashboard() {
   if (!accounts?.length) return <EmptyBank />;
 
   // Upcoming bills use the latest payment (minus ignored ones), like the Recurring page.
+  // An occurrence dated today that already posted is in today's balance, so it is not still coming up.
   const upcomingAmounts = bills?.length
-    ? await loadRecurringAmounts(supabase, uid, (bills as { id: string; merchant_name: string; frequency: string; account_id: string | null; next_date: string | null; average_amount: number }[]).map((b) => ({
-        id: b.id, merchant_name: b.merchant_name, frequency: b.frequency, account_id: b.account_id, next_date: b.next_date, is_income: false, average_amount: Number(b.average_amount),
+    ? await loadRecurringAmounts(supabase, uid, bills.map((b) => ({
+        id: b.id as string, merchant_name: b.merchant_name as string, frequency: b.frequency as string, account_id: (b.account_id as string | null) ?? null,
+        next_date: (b.next_date as string | null) ?? null, is_income: false, average_amount: Number(b.average_amount),
+        last_amount: b.last_amount == null ? null : Number(b.last_amount),
+        next_amount: b.next_amount == null ? null : Number(b.next_amount), next_amount_date: (b.next_amount_date as string | null) ?? null,
       })), day)
     : new Map();
+  const upcoming = (bills ?? [])
+    .filter((b) => !(b.next_date === day && upcomingAmounts.get(b.id as string)?.todayPosted))
+    .slice(0, 4);
 
   const txns = withAccountNames((recent ?? []) as unknown as Txn[]);
   type Acct = { type: string; subtype: string | null };
@@ -195,9 +202,9 @@ export default async function Dashboard() {
             <span className="text-sm text-muted">Coming up</span>
             <Link href="/recurring" className="text-sm text-muted hover:text-ink">See all</Link>
           </div>
-          {bills?.length ? (
+          {upcoming.length ? (
             <ul className="space-y-2.5">
-              {bills.map((b) => {
+              {upcoming.map((b) => {
                 const rawName = (b.merchant_name as string).replace(/\s*\(\s*\)\s*$/, "");
                 const name = upcomingAmounts.get(b.id as string)?.displayName ?? rawName;
                 // The statement amount when the card is linked, else the latest payment (or average).

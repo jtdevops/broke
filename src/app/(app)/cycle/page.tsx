@@ -88,7 +88,7 @@ export default async function Cycle() {
     const dates = [...earlier(s.next_date, s.frequency), ...occurrences(s.next_date, s.frequency, eventFrom, until, s.ends_on)];
     if (s.is_income) {
       if (!isPaycheck(s)) continue;
-      for (const date of dates) events.push({ name: s.merchant_name, date, amount: date === s.next_date && s.next_amount != null ? Number(s.next_amount) : Number(s.average_amount), kind: "pay", account_id: s.account_id ?? null, ref_date: s.ref_date ?? s.last_date ?? null });
+      for (const date of dates) events.push({ name: s.merchant_name, date, amount: s.next_amount != null && date === s.next_amount_date ? Number(s.next_amount) : Number(s.average_amount), kind: "pay", account_id: s.account_id ?? null, posted: date === today && !!s.posted_today ? true : undefined, ref_date: s.ref_date ?? s.last_date ?? null });
     } else {
       // A charge on a card is not a bank outflow. The card bill carries it, and that one leaves the bank.
       if (s.account_type === "credit") continue;
@@ -97,7 +97,7 @@ export default async function Cycle() {
       // the last statement is a far better guess than a trailing average the card has outgrown.
       // A skipped stretch keeps its place in the week, greyed, and moves no money.
       dates.forEach((date, i) =>
-        events.push({ name: s.merchant_name, date, amount: date === s.next_date && s.next_amount != null ? Number(s.next_amount) : i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill", account_id: s.account_id ?? null, ref_date: s.ref_date ?? s.last_date ?? null }),
+        events.push({ name: s.merchant_name, date, amount: s.next_amount != null && date === s.next_amount_date ? Number(s.next_amount) : i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill", account_id: s.account_id ?? null, posted: date === today && !!s.posted_today ? true : undefined, ref_date: s.ref_date ?? s.last_date ?? null }),
       );
     }
   }
@@ -134,7 +134,8 @@ export default async function Cycle() {
     posted = (data ?? []) as PostedTxn[];
   }
   const allEvents = consolidateEarlier(events, posted, today, eventFrom);
-  const futureEvents = allEvents.filter((e) => e.date >= today);
+  // Today's already-posted items are inside today's balance, so the month-ahead totals and next-bill line skip them.
+  const futureEvents = allEvents.filter((e) => e.date > today || (e.date === today && !e.posted));
   const c = payCycle(cash, futureEvents, today, until);
   const periods = perPay(allEvents, pays, until);
   const nextBill = [...futureEvents].filter((e) => e.kind === "bill").sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -176,12 +177,12 @@ export default async function Cycle() {
   }
   const monthGroups = monthKeys.map((k) => byMonth.get(k)!).filter(Boolean);
 
-  // Opening bank balance at the start of the first pay period, backed out from today's balance by the
-  // past items on the forecast account. Pay to pay then runs that balance forward through every item.
+  // Opening bank balance at the start of the first pay period, backed out from today's posted balance by
+  // the posted items on the forecast account. Pay to pay then runs that balance forward through every item.
   const paySigned = (e: Ev) => (e.kind === "pay" ? e.amount : e.kind === "skipped" ? 0 : -e.amount);
   const payFrom = periods[0]?.pay ?? today;
   const payOpening = fAcct
-    ? fBal - allEvents.filter((e) => e.date >= payFrom && e.date < today && (!e.account_id || e.account_id === fAcct.id)).reduce((s, e) => s + paySigned(e), 0)
+    ? fBal - allEvents.filter((e) => e.date >= payFrom && e.date < today && e.posted && (!e.account_id || e.account_id === fAcct.id)).reduce((s, e) => s + paySigned(e), 0)
     : 0;
 
   return (

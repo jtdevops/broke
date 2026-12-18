@@ -15,16 +15,32 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
   const { money } = useMoney();
   const [open, setOpen] = useState<Record<string, boolean>>({});
   // Balance after each item, run forward from the balance at the start of the first pay period.
-  const signed = (e: Period["items"][number]) => (e.kind === "pay" ? e.amount : e.kind === "skipped" ? 0 : -e.amount);
+  // Past rows that never posted (forecast rows shown muted as "earlier") don't move the balance.
+  const signed = (e: Period["items"][number], payStart: string) => {
+    // A posted item dated before this period started is already inside the opening balance.
+    if (e.posted && e.date < payStart) return 0;
+    if (today && e.date < today && !e.posted) return 0;
+    // Today's posted items are already inside the balance this period starts from, so don't add them a second time.
+    if (today && e.date === today && e.posted) return 0;
+    return e.kind === "pay" ? e.amount : e.kind === "skipped" ? 0 : -e.amount;
+  };
   let running = openingBalance;
   const runs = periods.map((p) => {
     const opening = running;
     const after: number[] = [];
+    let low = running;
+    let lowDate = p.pay;
+    let income = 0;
+    let bills = 0;
     for (const e of p.items) {
-      running += signed(e);
+      const d = signed(e, p.pay);
+      if (e.kind === "pay") income += d;
+      else if (e.kind !== "skipped") bills += -d;
+      running += d;
       after.push(running);
+      if (running < low) { low = running; lowDate = e.date; }
     }
-    return { opening, after, ending: running };
+    return { opening, after, ending: running, low, lowDate, income, bills, net: income - bills };
   });
   return (
     <section className="card overflow-hidden">
@@ -42,7 +58,7 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
               type="button"
               aria-expanded={isOpen}
               onClick={() => setOpen((o) => ({ ...o, [p.pay]: !o[p.pay] }))}
-              className="row-hover w-full flex flex-wrap items-center gap-x-6 gap-y-1 px-6 py-3 text-left text-sm"
+              className="row-hover w-full flex items-center gap-3 px-6 py-3 text-left text-sm"
             >
               <span className="flex items-center gap-2 flex-1 min-w-0">
                 {isOpen ? <ChevronDown size={15} className="text-muted shrink-0" /> : <ChevronRight size={15} className="text-muted shrink-0" />}
@@ -50,9 +66,14 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
                 {isCurrent && <span className="text-[11px] text-muted border border-line rounded-full px-2 shrink-0">this period</span>}
                 <span className="text-xs text-muted shrink-0">{p.items.length} {p.items.length === 1 ? "item" : "items"}</span>
               </span>
-              <span className="tabular text-good">+{money(p.income)}</span>
-              <span className="tabular text-muted">-{money(p.bills)}</span>
-              <span className={`tabular font-medium ${p.left < 0 ? "text-bad" : ""}`}>{money(p.left)}</span>
+              <span className="ml-auto grid grid-cols-[5.5rem_5.5rem_6.5rem] sm:grid-cols-[6.5rem_6.5rem_7rem] items-center gap-x-1 sm:gap-x-2 text-right whitespace-nowrap tabular text-xs sm:text-sm">
+                <span className="text-good">+{money(run.income)}</span>
+                <span className="text-muted">-{money(run.bills)}</span>
+                <span
+                  className={`font-medium ${run.ending < 0 || run.low < 0 ? "text-bad" : ""}`}
+                  title={run.low < 0 ? (run.ending < 0 ? "Ended below zero; went below zero during this period" : "Went below zero during this period") : "Balance at the end of this period"}
+                >{money(run.ending)}</span>
+              </span>
             </button>
             {isOpen && (
               <div className="px-6 pb-3 pl-9 text-sm">
@@ -74,6 +95,7 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
                     )}
                     {p.items.map((e, k) => {
                   const past = !!today && e.date < today;
+                  const beforePeriod = !!e.posted && e.date < p.pay;
                   const href = txnHref(e.account_id, e.posted ? e.date : (e.ref_date ?? null));
                   const bal = run.after[k] ?? run.ending;
                   const inner = (
@@ -82,7 +104,7 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
                       <span className={`flex-1 min-w-0 truncate ${past && !e.posted ? "text-muted" : ""}`}>
                         {e.name}
                         {past && !e.posted && <span className="text-xs"> · earlier</span>}
-                        {e.posted && <span className="text-xs text-good"> · posted</span>}
+                        {beforePeriod ? <span className="text-xs"> · in opening balance</span> : e.posted && <span className="text-xs text-good"> · posted</span>}
                         {e.kind === "skipped" && <span className="text-xs"> · skipped</span>}
                         {e.kind === "savings" && <span className="text-xs text-muted"> · set aside</span>}
                       </span>
@@ -112,10 +134,10 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
                   <div className="border-t border-line py-1.5 text-xs text-muted">Nothing repeats in this period.</div>
                 )}
                 <div className="flex flex-wrap gap-x-6 gap-y-1 border-t border-line pt-2 text-xs text-muted tabular">
-                  <span>Income {money(p.income)}</span>
-                  <span>Bills {money(p.bills)}</span>
-                  <span className={p.left < 0 ? "text-bad" : ""}>Left {money(p.left)}</span>
-                  {showRunning && <span className={run.ending < 0 ? "text-bad font-medium" : ""}>Balance after {money(run.ending)}</span>}
+                  <span>Income {money(run.income)}</span>
+                  <span>Bills {money(run.bills)}</span>
+                  <span>Net {money(run.net)}</span>
+                  {showRunning && <span className={run.ending < 0 || run.low < 0 ? "text-bad font-medium" : ""}>Balance after {money(run.ending)}</span>}
                 </div>
               </div>
             )}

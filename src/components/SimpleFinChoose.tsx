@@ -19,7 +19,7 @@ function money(n: number, currency: string | null) {
 
 // One row per bank account: add it as new, attach it to an account already in broke (its transactions stay), or skip it.
 // "Later" closes the list and keeps the connection, so it can be finished from the Linked list.
-export function SimpleFinPicker({ data, onDone, onLater }: { data: Picker; onDone: () => void; onLater: () => void }) {
+export function SimpleFinPicker({ data, onDone, onLater, bare = false }: { data: Picker; onDone: () => void; onLater: () => void; bare?: boolean }) {
   const [choices, setChoices] = useState<Record<string, string>>(() => Object.fromEntries(data.accounts.map((a) => [a.id, a.suggested])));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -37,7 +37,7 @@ export function SimpleFinPicker({ data, onDone, onLater }: { data: Picker; onDon
   }
 
   return (
-    <form onSubmit={save} className="card p-5 space-y-4">
+    <form onSubmit={save} className={`${bare ? "" : "card p-5"} space-y-4`}>
       <div>
         <div className="card-title">Choose the accounts to add</div>
         <p className="text-sm text-muted mt-0.5">Skipped accounts are not synced. An account attached to an existing one keeps the transactions it already has.</p>

@@ -52,13 +52,22 @@ export function occurrenceDistance(date: string, nextDate: string, frequency: st
   return nearestOccurrence(date, nextDate, frequency).dist;
 }
 
+// Charge dates drift month to month (a bill forecast for the 5th can post on the 3rd or the 2nd of the next month),
+// so a payment whose amount matches the usual one gets up to about half a cycle of drift. The amount is the
+// stable identifier; a same-merchant charge with a different amount stays on the tight date window so two
+// lines (for example two Rogers bills) don't swap.
 const slackFor = (frequency: string) =>
+  frequency === "WEEKLY" ? 4 : frequency === "BIWEEKLY" || frequency === "SEMI_MONTHLY" ? 7 : frequency === "MONTHLY" ? 14 : frequency === "QUARTERLY" ? 30 : 60;
+const tightSlackFor = (frequency: string) =>
   frequency === "WEEKLY" ? 2 : frequency === "BIWEEKLY" || frequency === "SEMI_MONTHLY" ? 3 : frequency === "MONTHLY" ? 4 : 10;
 
 /** Transactions that look like this stream's payments: same merchant, account and direction, on its rhythm. */
 export function candidatesFor(s: AmountStream, txns: AmountTxn[]): AmountTxn[] {
   const want = clean(s.merchant_name);
   if (want.length < 3) return [];
+  const typical = Math.abs(Number(s.last_amount ?? s.average_amount));
+  const wide = slackFor(s.frequency);
+  const tight = tightSlackFor(s.frequency);
   const out: AmountTxn[] = [];
   for (const t of txns) {
     if (s.account_id && t.account_id && t.account_id !== s.account_id) continue;
@@ -66,7 +75,9 @@ export function candidatesFor(s: AmountStream, txns: AmountTxn[]): AmountTxn[] {
     if (!name || !(name === want || name.includes(want) || want.includes(name))) continue;
     // Spending is positive, income is negative in the ledger.
     if (s.is_income ? t.amount >= 0 : t.amount <= 0) continue;
-    if (s.next_date && occurrenceDistance(t.date, s.next_date, s.frequency) > slackFor(s.frequency)) continue;
+    const amt = Math.abs(Number(t.amount));
+    const nearTypical = Math.abs(amt - typical) <= Math.max(5, typical * 0.25);
+    if (s.next_date && occurrenceDistance(t.date, s.next_date, s.frequency) > (nearTypical ? wide : tight)) continue;
     out.push(t);
   }
   return out.sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));

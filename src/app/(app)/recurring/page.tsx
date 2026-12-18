@@ -151,7 +151,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
             <div className="section-label px-1">Stopped</div>
             <section className="card overflow-hidden">
               {stopped.map((s) => (
-                <div key={s.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-4 border-b border-line last:border-0 opacity-70">
+                <div key={s.id} id={`recurring-${s.id}`} className="row-hover scroll-mt-24 target:bg-[var(--brand-soft)] flex flex-wrap items-center gap-x-4 gap-y-2 px-6 py-4 border-b border-line last:border-0 opacity-70">
                   <Merchant name={amounts.get(s.id)?.displayName ?? s.merchant_name} logo={logos.get(s.merchant_name)} color={s.category?.color} icon={s.category?.icon} />
                   <div className="flex-1 min-w-0">
                     <div className="truncate font-medium">{billName(amounts.get(s.id)?.displayName ?? s.merchant_name)}</div>
@@ -208,7 +208,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
       <section className="card overflow-hidden">
         {rows.length ? (
           rows.map((s) => (
-            <div key={s.id} className={`row-hover flex flex-wrap items-start gap-x-4 gap-y-3 px-6 py-4 border-b border-line last:border-0 ${s.active ? "" : "opacity-50"}`}>
+            <div key={s.id} id={`recurring-${s.id}`} className={`row-hover scroll-mt-24 target:bg-[var(--brand-soft)] flex flex-wrap items-start gap-x-4 gap-y-3 px-6 py-4 border-b border-line last:border-0 ${s.active ? "" : "opacity-50"}`}>
               <Merchant name={amounts.get(s.id)?.displayName ?? s.merchant_name} logo={logos.get(s.merchant_name)} color={s.category?.color} icon={s.category?.icon} />
               <div className="flex-1 min-w-[14rem] basis-[18rem]">
                 <div className="truncate font-medium">{billName(amounts.get(s.id)?.displayName ?? s.merchant_name)}</div>
@@ -217,7 +217,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                   {s.next_date ? ` · next ${dayLabel(s.next_date)}` : s.last_date ? ` · last ${dayLabel(s.last_date)}` : ""}
                   {s.ends_on ? ` · ends ${dayLabel(s.ends_on)}` : ""}
                   {s.skip_from && s.skip_to ? ` · skipped to ${dayLabel(s.next_date && s.next_date <= s.skip_to ? firstAfterSkip(s.next_date, s.frequency, s.skip_to) : s.skip_to)}` : ""}
-                  {amounts.get(s.id)?.nextAmount != null ? ` · next amount ${money(amounts.get(s.id)!.nextAmount!)}` : ""}
+                  {amounts.get(s.id)?.nextAmount != null ? ` · ${amounts.get(s.id)!.nextAmountDate === s.next_date ? "next amount" : `${dayLabel(amounts.get(s.id)!.nextAmountDate!)} amount`} ${money(amounts.get(s.id)!.nextAmount!)}` : ""}
                 </div>
                 {(() => {
                   const to = s.pays_account_id ? accounts.find((a) => a.id === s.pays_account_id)?.name : null;

@@ -83,18 +83,15 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
           let bal = w.opening;
           for (let k = 0; k < w.events.length; k++) {
             const e = w.events[k];
-            if (e.date < today) continue;
+            // Past days are already inside today's balance, so they show today's balance and don't move the forecast.
+            if (e.date < today) { balances[k] = w.opening; continue; }
+            // Today's payment that already posted is inside the opening balance too.
+            if (e.date === today && (e.ref_date === e.date || e.posted_today)) { balances[k] = bal; continue; }
             bal += delta(e);
             balances[k] = bal;
           }
-          let back = w.opening;
-          for (let k = w.events.length - 1; k >= 0; k--) {
-            const e = w.events[k];
-            if (e.date >= today) continue;
-            balances[k] = back;
-            back -= delta(e);
-          }
         }
+        const dipped = w.low < 0 || balances.some((b) => b < 0);
         return (
           <div key={w.start} className="border-b border-line last:border-0">
             <button
@@ -108,13 +105,16 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                 {i === 0 ? "This week" : `Week ${w.number}`}
                 <span className="font-normal text-muted"> · {fmtDay(w.start)} – {fmtDay(w.end)}</span>
               </span>
-              <span className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-1 whitespace-nowrap tabular text-sm">
-                <span className="text-muted">{money(w.opening)} →</span>
-                <span className={`font-medium ${w.ending < 0 ? "text-bad" : ""}`}>{money(w.ending)}</span>
-                <span className={`text-xs ${w.net < 0 ? "text-muted" : "text-good"}`} title="Net change this week">
+              <span className="ml-auto grid grid-cols-[4.6rem_0.75rem_5.25rem_4.5rem] sm:grid-cols-[6.75rem_1rem_7rem_5rem] items-center gap-x-1 sm:gap-x-1.5 whitespace-nowrap tabular text-xs sm:text-sm">
+                <span className="text-right text-muted">{money(w.opening)}</span>
+                <span className="text-center text-muted">→</span>
+                <span
+                  className={`text-right font-medium ${w.ending < 0 || dipped ? "text-bad" : ""}`}
+                  title={dipped ? (w.ending < 0 ? "Ended below zero; went below zero during this week" : "Went below zero during this week") : "Balance at the end of this week"}
+                >{money(w.ending)}</span>
+                <span className={`text-right text-xs ${w.net < 0 ? "text-muted" : "text-good"}`} title="Net change this week">
                   ({w.net > 0 ? "+" : w.net < 0 ? "−" : ""}{money(Math.abs(w.net))})
                 </span>
-                {w.low < w.ending - 0.004 && <span className="text-xs text-muted">low {money(w.low)}</span>}
               </span>
             </button>
             {isOpen && (
@@ -135,6 +135,8 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                     )}
                     {w.events.map((e, k) => {
                   const past = e.date < today;
+                  const inBalanceToday = e.date === today && (e.ref_date === e.date || !!e.posted_today);
+                  const muted = past || inBalanceToday;
                   const href = txnHref(e.account_id, e.ref_date ?? null);
                   const bal = balances[k] ?? w.ending;
                   const inner = (
@@ -142,13 +144,13 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                       <span className="w-12 shrink-0 text-xs tabular text-muted">{fmtDay(e.date)}</span>
                       <span className="flex-1 min-w-0 truncate">
                         {e.name}
-                        {past && <span className="text-xs"> · earlier</span>}
+                        {muted && <span className="text-xs"> · in today&apos;s balance</span>}
                       </span>
-                      <span className={`tabular ${showRunning ? "w-24 shrink-0 text-right" : ""} ${e.kind === "pay" ? "text-good" : ""} ${past ? "text-muted" : ""}`}>
+                      <span className={`tabular ${showRunning ? "w-24 shrink-0 text-right" : ""} ${e.kind === "pay" ? "text-good" : ""} ${muted ? "text-muted" : ""}`}>
                         {e.kind === "pay" ? "+" : "−"}{money(e.amount)}
                       </span>
                       {showRunning && (
-                        <span className={`w-24 shrink-0 text-right tabular text-xs ${bal < 0 ? "text-bad font-medium" : "text-muted"} ${past ? "opacity-75" : ""}`} title="Balance after this transaction">
+                        <span className={`w-24 shrink-0 text-right tabular text-xs ${bal < 0 ? "text-bad font-medium" : "text-muted"} ${muted ? "opacity-75" : ""}`} title="Balance after this transaction">
                           {money(bal)}
                         </span>
                       )}
@@ -156,11 +158,11 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                   );
                   return href ? (
                     <Link key={`${e.date}-${e.name}-${k}`} href={href} title="Open the latest transaction for this row in Activity"
-                      className={`row-hover flex items-center gap-3 border-t border-line py-1.5 hover:underline ${past ? "text-muted" : ""}`}>
+                      className={`row-hover flex items-center gap-3 border-t border-line py-1.5 hover:underline ${muted ? "text-muted" : ""}`}>
                       {inner}
                     </Link>
                   ) : (
-                    <div key={`${e.date}-${e.name}-${k}`} className={`flex items-center gap-3 border-t border-line py-1.5 ${past ? "text-muted" : ""}`}>
+                    <div key={`${e.date}-${e.name}-${k}`} className={`flex items-center gap-3 border-t border-line py-1.5 ${muted ? "text-muted" : ""}`}>
                       {inner}
                     </div>
                   );
@@ -169,15 +171,12 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                 ) : (
                   <div className="border-t border-line py-1.5 text-xs text-muted">No recurring checking transactions this week.</div>
                 )}
-                {w.low < w.ending - 0.004 && (
-                  <div className="flex justify-between pt-1 text-xs text-muted">
-                    <span>Low point this week ({fmtDay(w.lowDate)})</span>
-                    <span className={`tabular ${w.low < 0 ? "text-bad" : ""}`}>{money(w.low)}</span>
-                  </div>
-                )}
                 <div className="flex justify-between border-t border-line mt-1 pt-1.5 font-medium">
                   <span>Ending balance</span>
-                  <span className={`tabular ${w.ending < 0 ? "text-bad" : ""}`}>{money(w.ending)}</span>
+                  <span
+                    className={`tabular ${w.ending < 0 || dipped ? "text-bad" : ""}`}
+                    title={dipped ? (w.ending < 0 ? "Ended below zero; went below zero during this week" : "Went below zero during this week") : "Balance at the end of this week"}
+                  >{money(w.ending)}</span>
                 </div>
               </div>
             )}
