@@ -51,7 +51,7 @@ export async function saveFoundRecurring(userId: string, today = new Date().toIS
   for (const f of found) {
     const id = `${OURS}${userId}:${f.key}`;
     seen.add(id);
-    const fields = { merchant_name: f.merchant, frequency: f.frequency, average_amount: f.average, last_amount: f.last_amount, last_date: f.last_date,
+    const fields = { merchant_name: f.merchant, frequency: f.frequency, average_amount: f.last_amount ?? f.average, last_amount: f.last_amount, last_date: f.last_date,
       next_date: f.next_date, is_income: f.is_income, status: f.status, account_id: lastAccount.get(f.key) ?? null };
     // Existing: only the numbers change, so a category you picked or a stream you hid stays as you left it.
     // A stream you kept by hand stays KEPT: the numbers still update, the status does not.

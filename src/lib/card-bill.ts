@@ -39,6 +39,21 @@ export function statementPeriod(before: string, cutoffDay: number): { start: str
   return { start: addDays(prev, 1), end };
 }
 
+/** The billing period that contains `date`: from the day after the previous cut-off through the next cut-off. */
+export function periodOn(date: string, cutoffDay: number): { start: string; end: string } | null {
+  if (!(cutoffDay >= 1 && cutoffDay <= 31)) return null;
+  let y = Number(date.slice(0, 4));
+  let m = Number(date.slice(5, 7));
+  let end = cutoffOf(y, m, cutoffDay);
+  if (end < date) {
+    m += 1;
+    if (m > 12) { m = 1; y += 1; }
+    end = cutoffOf(y, m, cutoffDay);
+  }
+  const prev = m === 1 ? cutoffOf(y - 1, 12, cutoffDay) : cutoffOf(y, m - 1, cutoffDay);
+  return { start: addDays(prev, 1), end };
+}
+
 export type Bill = {
   start: string; end: string;
   amount: number; // charges minus refunds. What the payment is expected to be.

@@ -6,7 +6,7 @@
 // posted: an elapsed row whose date, name and amount came from the real bank transaction instead of the forecast.
 // bucket: the forecast date of a posted row (a bill can post a day or two before payday and still belongs to this
 // period), so perPay places the row with its period while the row shows its real date.
-export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped"; account_id?: string | null; posted?: boolean; bucket?: string; ref_date?: string | null };
+export type Ev = { name: string; date: string; amount: number; kind: "bill" | "pay" | "savings" | "skipped" | "paid"; account_id?: string | null; posted?: boolean; bucket?: string; ref_date?: string | null; paid_posted?: boolean };
 export type Band = { label: string; start: string; end: string; month: string };
 export type Filled = Band & { rows: Ev[]; out: number; income: number; after: number };
 
@@ -147,7 +147,7 @@ export function payCycle(cash: number, events: Ev[], from: string, to: string) {
   let run = cash;
   // Same day: money in lands before money out, so a pay and a transfer on one day never read as a shortfall.
   for (const e of [...inside].sort((x, y) => x.date.localeCompare(y.date) || (y.kind === "pay" ? 1 : 0) - (x.kind === "pay" ? 1 : 0))) {
-    if (e.kind === "skipped") continue;
+    if (e.kind === "skipped" || (e.kind === "paid" && e.paid_posted)) continue;
     run += e.kind === "pay" ? e.amount : -e.amount;
     if (run < low.amount) low = { date: e.date, amount: run };
   }
@@ -177,7 +177,7 @@ export function perPay(events: Ev[], pays: string[], to: string): Period[] {
     const items = [...inside].sort((x, y) => x.date.localeCompare(y.date) || (y.kind === "pay" ? 1 : 0) - (x.kind === "pay" ? 1 : 0));
     const income = inside.filter((e) => e.kind === "pay").reduce((s, e) => s + e.amount, 0);
     // A skipped bill keeps its row but moves no money, so it is listed and left out of the total.
-    const bills = inside.filter((e) => e.kind !== "pay" && e.kind !== "skipped").reduce((s, e) => s + e.amount, 0);
+    const bills = inside.filter((e) => e.kind !== "pay" && e.kind !== "skipped" && !(e.kind === "paid" && e.paid_posted)).reduce((s, e) => s + e.amount, 0);
     return { pay, next, income, bills, savings: 0, left: income - bills, items };
   });
 }

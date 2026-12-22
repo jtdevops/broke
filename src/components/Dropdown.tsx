@@ -28,6 +28,7 @@ export function Dropdown({
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const foot = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const id = useId();
   const current = options.find((o) => o.value === value) ?? (variant === "pill" ? options[0] : undefined);
   const shown = q ? options.filter((o) => o.label.toLowerCase().includes(q.toLowerCase())) : options;
@@ -38,30 +39,48 @@ export function Dropdown({
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
 
-  // Below the button, or above when there isn't room. Closes on scroll/resize instead of chasing the button.
+  // Below the button, or above when there isn't room. Closes on scroll/resize outside the menu instead of chasing
+  // the button; scrolling inside the option list (or a mobile keyboard resizing the viewport while the search
+  // box is focused) keeps it open and repositions it.
   useLayoutEffect(() => {
     if (!open || !button.current) return;
-    const r = button.current.getBoundingClientRect();
-    const below = innerHeight - r.bottom - 16, above = r.top - 16;
-    const up = below < 260 && above > below;
-    const width = variant === "field" ? r.width : undefined;
-    const left = Math.max(8, Math.min(r.left, innerWidth - Math.max(width ?? 240, 240) - 8));
-    setPos(up ? { bottom: innerHeight - r.top + 8, left, width, maxH: Math.min(360, above) } : { top: r.bottom + 8, left, width, maxH: Math.min(360, below) });
-    const close = (e: Event) => !(e.target instanceof Node && menu.current?.contains(e.target)) && setOpen(false); // a window resize has no Node target
-    addEventListener("scroll", close, true);
-    addEventListener("resize", close);
+    const place = () => {
+      if (!button.current) return;
+      const r = button.current.getBoundingClientRect();
+      const below = innerHeight - r.bottom - 16, above = r.top - 16;
+      const up = below < 260 && above > below;
+      const width = variant === "field" ? r.width : undefined;
+      const left = Math.max(8, Math.min(r.left, innerWidth - Math.max(width ?? 240, 240) - 8));
+      setPos(up ? { bottom: innerHeight - r.top + 8, left, width, maxH: Math.min(360, above) } : { top: r.bottom + 8, left, width, maxH: Math.min(360, below) });
+    };
+    place();
+    const onScroll = (e: Event) => {
+      const t = e.target;
+      // Scrolling the option list itself must not close the menu.
+      if (t instanceof Node && menu.current?.contains(t)) return;
+      // A mobile keyboard/scroll with focus already inside the menu: reposition, don't close.
+      if (document.activeElement instanceof Node && menu.current?.contains(document.activeElement)) return place();
+      setOpen(false);
+    };
+    const onResize = () => place();
+    const close = (e: Event) => !(e.target instanceof Node && menu.current?.contains(e.target)) && setOpen(false);
+    addEventListener("scroll", onScroll, true);
+    addEventListener("resize", onResize);
+    document.addEventListener("pointerdown", close);
     return () => {
-      removeEventListener("scroll", close, true);
-      removeEventListener("resize", close);
+      removeEventListener("scroll", onScroll, true);
+      removeEventListener("resize", onResize);
+      document.removeEventListener("pointerdown", close);
     };
   }, [open, variant]);
 
+  // Only auto-focus the search box on devices with a fine pointer; on touch, focusing it immediately opens the
+  // keyboard and resizes the viewport before the user can pick anything.
   useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => !button.current?.contains(e.target as Node) && !menu.current?.contains(e.target as Node) && setOpen(false);
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, [open]);
+    if (!open || !searchable) return;
+    const coarse = window.matchMedia?.("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
+    if (!coarse) search.current?.focus();
+  }, [open, searchable]);
 
   useGSAP(
     () => {
@@ -166,7 +185,7 @@ export function Dropdown({
             <label className={`flex items-center gap-2 px-2.5 py-2 mb-1 border-b ${skin.line}`}>
               <Search size={14} className={skin.muted} />
               <input
-                autoFocus
+                ref={search}
                 role="combobox"
                 aria-label={`Search ${label.toLowerCase()}`}
                 aria-expanded

@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { candidatesFor, effectiveAmount, isFixedAmountStream, nearestOccurrence, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
+import { candidatesFor, clean, effectiveAmount, isFixedAmountStream, nearestOccurrence, type AmountStream, type AmountTxn } from "@/lib/recurring-amount";
 import { nextOccurrence } from "@/lib/cycle";
 
 export type AmountRow = { id: string; date: string; name: string; amount: number; ignored: boolean };
@@ -16,6 +16,8 @@ export type AmountDetail = {
   refDate: string | null;
   /** True when an occurrence dated today already matches a posted transaction today (already in today's balance). */
   todayPosted: boolean;
+  /** For a cycle marked paid early: true once a matching payment is already in the account's transactions. */
+  paidPosted: boolean;
   rows: AmountRow[];
   nextDate: string | null;
   /** One-off override for one upcoming occurrence, only while that cycle is still upcoming and not yet posted. */
@@ -112,6 +114,25 @@ export async function loadRecurringAmounts(supabase: SupabaseClient, userId: str
       ) ?? null;
     }
     const refTxn = todayTxn ?? eff.candidates[0] ?? null;
+    // A bill marked paid early: check whether its payment has landed in the account's transactions yet.
+    // If it has, today's balance already includes it; if not, the forecast must still take the money out.
+    let paidPosted = false;
+    if (s.paid_cycle && s.next_date && s.next_date <= s.paid_cycle && s.account_id) {
+      const anchor = s.paid_on ?? s.paid_cycle;
+      const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
+      const lo = shift(anchor, -7), hi = shift(anchor, 10);
+      const want = clean(s.merchant_name);
+      const wantRaw = s.merchant_name.trim().toLowerCase();
+      paidPosted = txns.some((t) => {
+        if (t.account_id && s.account_id && t.account_id !== s.account_id) return false;
+        if (t.date < lo || t.date > hi) return false;
+        if (s.is_income ? Number(t.amount) >= 0 : Number(t.amount) <= 0) return false;
+        const exact = [t.custom_name, t.merchant_name, t.name].some((v) => (v ?? "").trim().toLowerCase() === wantRaw);
+        if (exact) return true;
+        const names = [clean(t.merchant_name || t.name), clean(t.custom_name ?? "")];
+        return names.some((n) => n && (n === want || n.includes(want) || want.includes(n)));
+      });
+    }
     out.set(s.id, {
       amount: eff.amount,
       sourceDate: eff.sourceDate,
@@ -122,6 +143,7 @@ export async function loadRecurringAmounts(supabase: SupabaseClient, userId: str
       refId: refTxn?.id ?? null,
       refDate: refTxn?.date ?? null,
       todayPosted: !!todayTxn,
+      paidPosted,
       rows,
       nextDate: s.next_date ?? null,
       nextDates,

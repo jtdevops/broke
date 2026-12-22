@@ -112,7 +112,7 @@ export default async function Dashboard() {
     supabase.from("transactions").select(TXN_SELECT).eq("user_id", uid).order("date", { ascending: false }).order("id").limit(5),
     supabase.from("accounts").select("type, subtype, current_balance:home_balance, included").eq("user_id", uid),
     supabase.rpc("fx_missing"),
-    supabase.from("recurring").select("id, merchant_name, logo_url, frequency, average_amount:home_average, last_amount, next_amount, next_amount_date, next_date, account_id").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(10),
+    supabase.from("recurring").select("id, merchant_name, logo_url, frequency, average_amount:home_average, last_amount, next_amount, next_amount_date, next_date, paid_cycle, account_id").eq("user_id", uid).eq("active", true).eq("is_income", false).neq("status", "TOMBSTONED").gte("next_date", day).lte("next_date", soon).order("next_date").limit(10),
     moneyByMonth(supabase, ymd(monthStart(now))),
     categories(),
     // A card payment's own statement, when it is linked to the card, beats its average.
@@ -133,6 +133,7 @@ export default async function Dashboard() {
     : new Map();
   const upcoming = (bills ?? [])
     .filter((b) => !(b.next_date === day && upcomingAmounts.get(b.id as string)?.todayPosted))
+    .filter((b) => !((b as { paid_cycle?: string | null }).paid_cycle && (b.next_date as string) <= (b as { paid_cycle?: string | null }).paid_cycle!))
     .slice(0, 4);
 
   const txns = withAccountNames((recent ?? []) as unknown as Txn[]);

@@ -68,18 +68,21 @@ export function subscriptionAlerts(streams: Stream[], txns: Charge[]): Alert[] {
     const h = priceHike(s, txns);
     if (h) alerts.push({ kind: "price_hike", merchant: s.merchant_name, ...h });
   }
-  // Same group (two music apps) or same merchant twice (two Netflix plans).
+  // Same group (two music apps) or same merchant twice (two Netflix plans). A trailing amount label like
+  // "YMCA ($32.74)" vs "YMCA ($26.84)" is the same subscription family, so count those together too.
+  const AMOUNT_SUFFIX = /\s*\(\s*\$?\d[\d,]*(?:\.\d+)?\s*\)\s*$/;
+  const baseOf = (s: Stream) => norm(s.merchant_name.replace(AMOUNT_SUFFIX, ""));
   const groups = new Map<string, Stream[]>();
   for (const s of live) {
-    const key = service(s.merchant_name)?.group ?? `same:${norm(s.merchant_name)}`;
+    const key = service(s.merchant_name)?.group ?? `same:${baseOf(s)}`;
     groups.set(key, [...(groups.get(key) ?? []), s]);
   }
   for (const [key, list] of groups) {
     if (list.length < 2) continue;
-    const same = new Set(list.map((s) => norm(s.merchant_name))).size === 1;
+    const same = new Set(list.map(baseOf)).size === 1;
     alerts.push({
       kind: "duplicate",
-      group: same ? list[0].merchant_name : key,
+      group: same ? list[0].merchant_name.replace(AMOUNT_SUFFIX, "").trim() || list[0].merchant_name : key,
       same,
       merchants: list.map((s) => s.merchant_name),
       monthly: Math.round(list.reduce((t, s) => t + s.average_amount * (PER_MONTH[s.frequency ?? ""] ?? 1), 0) * 100) / 100,

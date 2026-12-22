@@ -44,11 +44,11 @@ export function forecastWeeks(today: string, startDay: number, count: number): W
 
 export type FStream = {
   id?: string; merchant_name: string; frequency: string; average_amount: number;
-  next_date: string | null; ends_on?: string | null; skip_from?: string | null; skip_to?: string | null;
+  next_date: string | null; ends_on?: string | null; skip_from?: string | null; skip_to?: string | null; paid_cycle?: string | null; paid_posted?: boolean | null;
   is_income: boolean; account_id?: string | null; account_type?: string | null; pays_type?: string | null;
-  bill?: number | null; projected?: number | null; ref_date?: string | null; next_amount?: number | null; next_amount_date?: string | null; posted_today?: boolean | null;
+  bill?: number | null; projected?: number | null; open_so_far?: number | null; open_estimate?: number | null; ref_date?: string | null; next_amount?: number | null; next_amount_date?: string | null; posted_today?: boolean | null;
 };
-export type FEvent = { date: string; name: string; amount: number; kind: "pay" | "bill" | "savings"; fromStatement?: boolean; account_id?: string | null; ref_date?: string | null; posted_today?: boolean };
+export type FEvent = { date: string; name: string; amount: number; kind: "pay" | "bill" | "savings" | "paid"; fromStatement?: boolean; account_id?: string | null; ref_date?: string | null; posted_today?: boolean; paid_posted?: boolean };
 export type FWeek = WeekInfo & { opening: number; ending: number; low: number; lowDate: string; events: FEvent[]; net: number };
 
 const DAY_STEP: Record<string, number> = { WEEKLY: 7, BIWEEKLY: 14, SEMI_MONTHLY: 15 };
@@ -130,14 +130,24 @@ export function checkingForecast(streams: FStream[], acctId: string, balance: nu
     if (!dates.length) continue;
     const kind: FEvent["kind"] = s.is_income ? "pay" : s.pays_type === "depository" ? "savings" : "bill";
     const firstFuture = dates.findIndex((d) => d >= today);
+    const fi = firstFuture < 0 ? 0 : firstFuture;
     dates.forEach((date, i) => {
+      // A cycle marked paid early keeps its slot for card-bill indexing and stays visible, but moves no money.
+      // The paid mark only applies while the marked occurrence is still the upcoming one (not to earlier history).
+      const paid = !!s.paid_cycle && !!s.next_date && s.next_date <= s.paid_cycle && date === s.paid_cycle;
       const override = s.next_amount != null && date === s.next_amount_date ? Number(s.next_amount) : null;
-      const amount = override ?? (s.is_income
-        ? Number(s.average_amount)
-        : i === (firstFuture < 0 ? 0 : firstFuture)
-          ? (s.bill != null ? s.bill : Number(s.average_amount))
-          : (s.projected ?? s.bill ?? Number(s.average_amount)));
-      events.push({ date, name: s.merchant_name, amount: Math.abs(Number(amount)), kind, account_id: s.account_id ?? null, ref_date: s.ref_date ?? null, posted_today: !!s.posted_today });
+      // Card bills: first payment = the closed statement; the one after = charges already on the open statement;
+      // later ones use the usual payment amount (not a pace-extrapolated total repeated every month).
+      const cardBillAmount = i === fi
+        ? (s.bill ?? Number(s.average_amount))
+        : i === fi + 1
+          ? (s.open_estimate ?? s.open_so_far ?? s.bill ?? Number(s.average_amount))
+          : Number(s.average_amount);
+      const amount = override ?? (s.is_income ? Number(s.average_amount) : cardBillAmount);
+      // A charge that already posted today is the real transaction amount (e.g. the actual card payment), not
+      // the next statement estimate — it is already inside today's balance.
+      const finalAmount = !override && date === today && (s.ref_date === date || s.posted_today) ? Number(s.average_amount) : amount;
+      events.push({ date, name: s.merchant_name, amount: Math.abs(Number(finalAmount)), kind: paid ? "paid" : kind, account_id: s.account_id ?? null, ref_date: s.ref_date ?? null, posted_today: !!s.posted_today, paid_posted: paid ? !!s.paid_posted : undefined });
     });
   }
   let running = balance;
@@ -152,6 +162,8 @@ export function checkingForecast(streams: FStream[], acctId: string, balance: nu
       if (e.date < today) continue;
       // A row whose matching transaction already posted today is in today's balance too.
       if (e.date === today && (e.ref_date === e.date || e.posted_today)) continue;
+      // A paid cycle is neutral only if its payment is already in the account's transactions (and balance).
+      if (e.kind === "paid" && e.paid_posted) continue;
       running += e.kind === "pay" ? e.amount : -e.amount;
       if (running < low) { low = running; lowDate = e.date; }
     }

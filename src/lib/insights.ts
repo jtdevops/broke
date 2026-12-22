@@ -3,7 +3,7 @@
 
 export type Acct = { type: string; subtype: string | null; current_balance: number | null; available_balance: number | null; included: boolean };
 // bill: the next payment worked out from a linked account (a card's own statement). Null or missing = use the average.
-export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null; last_amount?: number | null; last_date?: string | null; status?: string | null; projected?: number | null; open_so_far?: number | null; skip_from?: string | null; skip_to?: string | null; account_id?: string | null; ref_date?: string | null; ref_id?: string | null; next_amount?: number | null; next_amount_date?: string | null; posted_today?: boolean | null };
+export type Stream = { id?: string; merchant_name: string; frequency: string; average_amount: number; next_date: string | null; is_income: boolean; bill?: number | null; account_type?: string | null; pays_type?: string | null; ends_on?: string | null; last_amount?: number | null; last_date?: string | null; status?: string | null; projected?: number | null; open_so_far?: number | null; open_upcoming?: number | null; open_estimate?: number | null; skip_from?: string | null; skip_to?: string | null; paid_cycle?: string | null; paid_on?: string | null; paid_posted?: boolean | null; account_id?: string | null; pays_account_id?: string | null; ref_date?: string | null; ref_id?: string | null; next_amount?: number | null; next_amount_date?: string | null; posted_today?: boolean | null };
 // A charge on a credit card. It leaves the card, not the bank, and the card bill carries it later. Counting both
 // would take the same money out twice.
 export const onCredit = (s: Stream) => s.account_type === "credit";
@@ -11,6 +11,8 @@ export const onCredit = (s: Stream) => s.account_type === "credit";
 export const ended = (s: Stream, d: string) => !!s.ends_on && d > s.ends_on;
 // Inside a skipped stretch: the row still lands on its date, but nothing is taken. It resumes after `skip_to`.
 export const paused = (s: Stream, d: string) => !!s.skip_from && !!s.skip_to && d >= s.skip_from && d <= s.skip_to;
+// A specific bill cycle marked paid early (paid_cycle is the occurrence date that was settled).
+export const isPaid = (s: Stream, d: string) => !!s.paid_cycle && !!s.next_date && s.next_date <= s.paid_cycle && d === s.paid_cycle;
 // What a bill is expected to cost: the linked statement when broke worked one out, else the average.
 export const streamAmount = (s: Stream) => (s.bill != null ? s.bill : Number(s.average_amount));
 // What a row costs on a specific date: a one-off override for that occurrence, else the usual stream amount.
@@ -139,7 +141,7 @@ export function safeToSpend(accts: Acct[], streams: Stream[], today: string, res
       if (d >= today && !ended(s, d) && !(d === today && s.posted_today)) {
         const row = { name: s.merchant_name, date: d, amount: amountOn(s, d) };
         if (paused(s, d)) skipped.push(row);
-        else out.push(row);
+        else if (!isPaid(s, d)) out.push(row);
       }
       if (!step) break;
       d = addDays(d, step);
@@ -184,7 +186,7 @@ export function billsDueThisMonth(streams: Stream[], today: string) {
   for (const s of streams.filter((s) => !s.is_income && !onCredit(s) && s.next_date && s.next_date >= today))
     // A row with a last day stops there instead of running to the end of the month, and a skipped stretch is no bill.
     for (let d = s.next_date!; d <= end && !ended(s, d); d = addDays(d, STEP_DAYS[s.frequency] ?? 99))
-      if (!paused(s, d) && !(d === today && s.posted_today)) out.push({ name: s.merchant_name, date: d, amount: amountOn(s, d) });
+      if (!paused(s, d) && !isPaid(s, d) && !(d === today && s.posted_today)) out.push({ name: s.merchant_name, date: d, amount: amountOn(s, d) });
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 

@@ -7,6 +7,7 @@ import { useState } from "react";
 import { AccountEdit } from "@/components/AccountEdit";
 import { AccountToggle } from "@/components/AccountToggle";
 import { CardArt } from "@/components/CardArt";
+import { ImportStatement } from "@/components/ImportStatement";
 import { HoldingFee } from "@/components/HoldingFee";
 import { toast } from "@/components/Toast";
 import { GROUPS, MANUAL_ICON, isCash, subtypeLabel } from "@/lib/account-groups";
@@ -18,7 +19,7 @@ type Holding = { id: string; name: string | null; ticker: string | null; type: s
 type Account = {
   id: string; name: string; custom_name: string | null; mask: string | null; type: string; subtype: string | null;
   current_balance: number | null; currency: string | null; home: number | null; included: boolean;
-  bill_cutoff_day?: number | null; holdings: Holding[]; sort_order?: number | null;
+  bill_cutoff_day?: number | null; holdings: Holding[]; sort_order?: number | null; website_url?: string | null;
   item: { id: string; institution_name: string | null };
 };
 
@@ -31,8 +32,9 @@ const byOrder = (a: Account, b: Account) =>
   || (a.custom_name || a.name).localeCompare(b.custom_name || b.name)
   || a.id.localeCompare(b.id);
 
-export function AccountsBody({ accounts, currencies, homeCurrency }: {
+export function AccountsBody({ accounts, currencies, homeCurrency, importAccounts = [], locale = "en-US", currency = "USD" }: {
   accounts: Account[]; currencies: string[]; homeCurrency: string;
+  importAccounts?: { id: string; label: string; synced?: boolean }[]; locale?: string; currency?: string;
 }) {
   const router = useRouter();
   const [inc, setInc] = useState<Record<string, boolean>>(() => Object.fromEntries(accounts.map((a) => [a.id, a.included])));
@@ -114,26 +116,43 @@ export function AccountsBody({ accounts, currencies, homeCurrency }: {
             <section className="card overflow-hidden">
               {rows.map((a, idx) => (
                 <div key={a.id} className={`border-b border-line last:border-0 ${on(a) ? "" : "opacity-50"}`}>
-                  <div className="row-hover flex items-center gap-3 px-4 py-4 @2xl:gap-4 @2xl:px-6">
+                  <div className="row-hover flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-4 @2xl:flex-nowrap @2xl:gap-4 @2xl:px-6">
                     {(() => {
                       const card = a.type === "credit" ? ownedCards([a])[0] : undefined;
                       if (card) return <CardArt card={card} w="w-14" />;
                       const RowIcon = (a.item.id === "manual" && a.subtype && MANUAL_ICON[a.subtype]) || Icon;
                       return <span className="size-9 rounded-full bg-canvas grid place-items-center shrink-0"><RowIcon size={17} strokeWidth={1.6} aria-hidden /></span>;
                     })()}
-                    <div className="flex-1 min-w-0">
+                    <div className="flex-1 min-w-[11rem] @2xl:min-w-0">
                       <Link href={`/transactions?account=${a.id}`} className="line-clamp-2 hover:underline @2xl:block @2xl:truncate" title="View this account's transactions">{a.custom_name || a.name} <span className="text-muted">{a.mask ? `··${a.mask}` : ""}</span></Link>
-                      <div className="text-xs text-muted">{a.item.institution_name}{a.subtype ? ` · ${subtypeLabel(a.subtype)}` : ""}</div>
-                    </div>
-                    <span className="tabular font-medium">{money(a.current_balance, a.currency)}</span>
-                    <AccountEdit id={a.id} name={a.custom_name || a.name} bankName={a.name} type={a.type} manual={a.item.id === "manual"} billCutoffDay={a.bill_cutoff_day ?? null} currency={a.currency ?? null} currencies={currencies} homeCurrency={homeCurrency} subtype={a.subtype ?? null} />
-                    {rows.length > 1 && (
-                      <div className="flex flex-col shrink-0">
-                        <button aria-label={`Move ${a.custom_name || a.name} up`} title="Move up" disabled={idx === 0} onClick={() => move(a, -1)} className="p-0.5 text-muted hover:text-ink disabled:opacity-25"><ChevronUp size={15} /></button>
-                        <button aria-label={`Move ${a.custom_name || a.name} down`} title="Move down" disabled={idx === rows.length - 1} onClick={() => move(a, 1)} className="p-0.5 text-muted hover:text-ink disabled:opacity-25"><ChevronDown size={15} /></button>
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted">
+                        <span>{a.item.institution_name}{a.subtype ? ` · ${subtypeLabel(a.subtype)}` : ""}</span>
+                        {a.website_url && /^https?:\/\//i.test(a.website_url) && (
+                          <span>· <a href={a.website_url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink" title="Open this bank's website in a new tab">Bank website ↗</a></span>
+                        )}
+                        {!!importAccounts.length && (
+                          <span>· <ImportStatement
+                            accounts={importAccounts}
+                            locale={locale}
+                            currency={currency}
+                            initialAccount={a.id}
+                            trigger={(open) => <button type="button" onClick={open} className="underline underline-offset-2 hover:text-ink" title="Upload a statement downloaded from the bank">Upload transactions</button>}
+                          /></span>
+                        )}
+                        {a.type === "credit" && <span>· <Link href={`/cards/${a.id}`} className="underline underline-offset-2 hover:text-ink">Billing periods</Link></span>}
                       </div>
-                    )}
-                    <AccountToggle included={on(a)} name={a.custom_name || a.name} onToggle={() => toggle(a)} />
+                    </div>
+                    <div className="ml-auto flex items-center gap-2 shrink-0 @2xl:ml-0">
+                      <span className="tabular font-medium">{money(a.current_balance, a.currency)}</span>
+                      <AccountEdit id={a.id} name={a.custom_name || a.name} bankName={a.name} type={a.type} manual={a.item.id === "manual"} billCutoffDay={a.bill_cutoff_day ?? null} currency={a.currency ?? null} currencies={currencies} homeCurrency={homeCurrency} subtype={a.subtype ?? null} websiteUrl={a.website_url ?? null} balance={a.current_balance ?? null} />
+                      {rows.length > 1 && (
+                        <div className="flex flex-col shrink-0">
+                          <button aria-label={`Move ${a.custom_name || a.name} up`} title="Move up" disabled={idx === 0} onClick={() => move(a, -1)} className="p-0.5 text-muted hover:text-ink disabled:opacity-25"><ChevronUp size={15} /></button>
+                          <button aria-label={`Move ${a.custom_name || a.name} down`} title="Move down" disabled={idx === rows.length - 1} onClick={() => move(a, 1)} className="p-0.5 text-muted hover:text-ink disabled:opacity-25"><ChevronDown size={15} /></button>
+                        </div>
+                      )}
+                      <AccountToggle included={on(a)} name={a.custom_name || a.name} onToggle={() => toggle(a)} />
+                    </div>
                   </div>
                   {!!a.holdings?.length && (
                     <ul className="pl-6 @md:pl-[4.75rem] pr-6 pb-3 space-y-2.5">

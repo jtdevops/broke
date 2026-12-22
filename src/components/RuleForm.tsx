@@ -10,7 +10,7 @@ import { useMoney } from "@/components/Money";
 import { TagEditor } from "@/components/Tags";
 import type { Category } from "@/lib/data";
 import { displayName, plural } from "@/lib/format";
-import { findsSomething, matches, mergeTags, type Rule } from "@/lib/rules";
+import { findsSomething, invalidRegex, isRegexMatch, matches, mergeTags, type Rule } from "@/lib/rules";
 import { createClient } from "@/utils/supabase/client";
 
 export type Draft = Omit<Rule, "id"> & { id?: string };
@@ -21,6 +21,7 @@ type Match = { id: string; date: string; name: string; merchant_name: string | n
 // Past transactions the rule matches, newest first. Name and account filter in Postgres, the rest here.
 export async function pastMatches(d: Draft) {
   if (!findsSomething(d)) return [];
+  const re = isRegexMatch(d.match);
   const s = d.match.trim().replace(/[%,()]/g, " ");
   const db = createClient();
   const uid = (await db.auth.getSession()).data.session?.user.id;
@@ -30,7 +31,7 @@ export async function pastMatches(d: Draft) {
   const rows: Match[] = [];
   for (let from = 0; ; from += 1000) {
     let q = db.from("transactions").select("id, date, name, merchant_name, custom_name, logo_url, amount, currency, account_id, tags").eq("user_id", uid);
-    if (s) q = q.or(`name.ilike.%${s}%,merchant_name.ilike.%${s}%`);
+    if (s && !re) q = q.or(`name.ilike.%${s}%,merchant_name.ilike.%${s}%`);
     if (d.account_id) q = q.eq("account_id", d.account_id);
     const { data } = await q.order("date", { ascending: false }).order("id").range(from, from + 999);
     rows.push(...((data ?? []) as Match[]));
@@ -117,7 +118,7 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
   const badDay = on.date && ((dayFrom.trim() !== "" && day(dayFrom) == null) || (dayTo.trim() !== "" && day(dayTo) == null));
   // Match on date with neither day filled would silently save a rule with no date condition.
   const dateIncomplete = on.date && day(dayFrom) == null && day(dayTo) == null;
-  const canContinue = findsSomething(draft) && !badAmount && !badDay && !dateIncomplete;
+  const canContinue = findsSomething(draft) && !badAmount && !badDay && !dateIncomplete && !invalidRegex(draft.match);
   const daySummary = (() => {
     if (!on.date) return "";
     if (badDay) return "Days run from 1 to 31.";
@@ -196,7 +197,12 @@ export function RuleDialog({ initial, cats, allTags, onClose, onDone }: { initia
             <>
               <p className="text-sm text-muted pb-1">First, set up how your rule finds transactions. Pick one or more.</p>
               <Option icon={Pencil} label="Match on name" on={on.name} set={turn("name")}>
-                <input autoFocus value={d.match} onChange={(e) => setD({ ...d, match: e.target.value })} placeholder="Name contains, e.g. uber" aria-label="Name contains" className="select" />
+                <input autoFocus value={d.match} onChange={(e) => setD({ ...d, match: e.target.value })} placeholder="Name contains, or /regex/i e.g. ^PAYPAL.*IONOS" aria-label="Name contains or regex" className="select" />
+                {isRegexMatch(d.match) && (
+                  <span className={`block text-xs ${invalidRegex(d.match) ? "text-bad" : "text-muted"}`}>
+                    {invalidRegex(d.match) ? "Regex isn't valid. Use /pattern/flags, e.g. /^PAYPAL \\*IONOS/i." : "Regex matches merchant + name (case-insensitive unless you remove i)."}
+                  </span>
+                )}
               </Option>
               <Option icon={DollarSign} label="Match on amount" on={on.amount} set={turn("amount")}>
                 <div className="grid grid-cols-2 gap-3">

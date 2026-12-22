@@ -77,7 +77,7 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
         const isOpen = !!open[i];
         // Balance after each event. For the current week the opening figure is today's balance, so past rows
         // run backwards from it; today and later rows run forward.
-        const delta = (e: FWeek["events"][number]) => (e.kind === "pay" ? e.amount : -e.amount);
+        const delta = (e: FWeek["events"][number]) => (e.kind === "paid" ? (e.paid_posted ? 0 : -e.amount) : e.kind === "pay" ? e.amount : -e.amount);
         const balances: number[] = [];
         {
           let bal = w.opening;
@@ -126,7 +126,7 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                 {w.events.length ? (
                   <>
                     {showRunning && (
-                      <div className="flex items-center gap-3 pt-1 pb-0.5 text-[11px] text-muted">
+                      <div className="hidden @2xl:flex items-center gap-3 pt-1 pb-0.5 text-[11px] text-muted">
                         <span className="w-12 shrink-0">Date</span>
                         <span className="flex-1">Transaction</span>
                         <span className="w-24 shrink-0 text-right">Amount</span>
@@ -136,33 +136,35 @@ export function WeeklyForecast({ weeks, accounts, accountId, weekStart, weeksCou
                     {w.events.map((e, k) => {
                   const past = e.date < today;
                   const inBalanceToday = e.date === today && (e.ref_date === e.date || !!e.posted_today);
-                  const muted = past || inBalanceToday;
+                  const paid = e.kind === "paid";
+                  const muted = past || inBalanceToday || paid;
                   const href = txnHref(e.account_id, e.ref_date ?? null);
                   const bal = balances[k] ?? w.ending;
                   const inner = (
                     <>
-                      <span className="w-12 shrink-0 text-xs tabular text-muted">{fmtDay(e.date)}</span>
-                      <span className="flex-1 min-w-0 truncate">
+                      <span className="w-12 shrink-0 text-xs tabular text-muted">{fmtDay(e.date).replace(/^[^,]+, /, "")}</span>
+                      <span className="flex-1 min-w-[7rem] break-words @2xl:truncate">
                         {e.name}
-                        {muted && <span className="text-xs"> · in today&apos;s balance</span>}
+                        {muted && !paid && <span className="text-xs"> · in today&apos;s balance</span>}
+                        {paid && <span className="text-xs"> · paid</span>}
                       </span>
-                      <span className={`tabular ${showRunning ? "w-24 shrink-0 text-right" : ""} ${e.kind === "pay" ? "text-good" : ""} ${muted ? "text-muted" : ""}`}>
+                      <span className={`shrink-0 text-right tabular ${showRunning ? "@2xl:w-24" : ""} ${e.kind === "pay" ? "text-good" : ""} ${muted ? "text-muted" : ""}`}>
                         {e.kind === "pay" ? "+" : "−"}{money(e.amount)}
                       </span>
                       {showRunning && (
-                        <span className={`w-24 shrink-0 text-right tabular text-xs ${bal < 0 ? "text-bad font-medium" : "text-muted"} ${muted ? "opacity-75" : ""}`} title="Balance after this transaction">
-                          {money(bal)}
+                        <span className={`w-full pl-[3.25rem] text-right tabular text-xs @2xl:w-24 @2xl:pl-0 ${bal < 0 ? "text-bad font-medium" : "text-muted"} ${muted ? "opacity-75" : ""}`} title="Balance after this transaction">
+                          <span className="@2xl:hidden">Balance </span>{money(bal)}
                         </span>
                       )}
                     </>
                   );
                   return href ? (
                     <Link key={`${e.date}-${e.name}-${k}`} href={href} title="Open the latest transaction for this row in Activity"
-                      className={`row-hover flex items-center gap-3 border-t border-line py-1.5 hover:underline ${muted ? "text-muted" : ""}`}>
+                      className={`row-hover flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line py-1.5 hover:underline ${muted ? "text-muted" : ""}`}>
                       {inner}
                     </Link>
                   ) : (
-                    <div key={`${e.date}-${e.name}-${k}`} className={`flex items-center gap-3 border-t border-line py-1.5 ${muted ? "text-muted" : ""}`}>
+                    <div key={`${e.date}-${e.name}-${k}`} className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line py-1.5 ${muted ? "text-muted" : ""}`}>
                       {inner}
                     </div>
                   );

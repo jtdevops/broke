@@ -55,7 +55,7 @@ export function TxnTable({ initial, cats, allTags, recs, filters, pageSize, cont
     </div>
     <div className="card overflow-clip">
       <table className="w-full text-[15px]">
-        <thead className="sticky top-0 bg-surface z-10">
+        <thead className="hidden @md:table-header-group sticky top-0 bg-surface z-10">
           <tr className="text-left text-xs text-muted border-b border-line">
             <th className="pl-4 @2xl:pl-6 pr-2 py-4 font-medium w-16">Date</th>
             <th className="px-2 py-4 font-medium">Name</th>

@@ -7,6 +7,8 @@ export type AmountStream = {
   frequency: string;
   account_id?: string | null;
   next_date?: string | null;
+  paid_cycle?: string | null;
+  paid_on?: string | null;
   is_income: boolean;
   average_amount: number;
   last_amount?: number | null;
@@ -64,15 +66,22 @@ const tightSlackFor = (frequency: string) =>
 /** Transactions that look like this stream's payments: same merchant, account and direction, on its rhythm. */
 export function candidatesFor(s: AmountStream, txns: AmountTxn[]): AmountTxn[] {
   const want = clean(s.merchant_name);
+  const wantRaw = s.merchant_name.trim().toLowerCase();
   if (want.length < 3) return [];
   const typical = Math.abs(Number(s.last_amount ?? s.average_amount));
   const wide = slackFor(s.frequency);
   const tight = tightSlackFor(s.frequency);
+  // Exact custom/label matches (e.g. YMCA ($26.84) vs YMCA ($32.74)) keep lines separate even though the
+  // fuzzy clean name collapses both to "ymca"; fall back to fuzzy matching only when there is no exact match.
+  const exactOf = (t: AmountTxn) => [t.custom_name, t.merchant_name, t.name].some((v) => (v ?? "").trim().toLowerCase() === wantRaw);
+  const hasExact = txns.some((t) => (!s.account_id || !t.account_id || t.account_id === s.account_id) && exactOf(t));
   const out: AmountTxn[] = [];
   for (const t of txns) {
     if (s.account_id && t.account_id && t.account_id !== s.account_id) continue;
-    const name = clean(t.merchant_name || t.name);
-    if (!name || !(name === want || name.includes(want) || want.includes(name))) continue;
+    const exact = exactOf(t);
+    const names = [clean(t.merchant_name || t.name), clean(t.custom_name ?? "")];
+    const cleanHit = names.some((name) => name && (name === want || name.includes(want) || want.includes(name)));
+    if (hasExact ? !exact : !cleanHit) continue;
     // Spending is positive, income is negative in the ledger.
     if (s.is_income ? t.amount >= 0 : t.amount <= 0) continue;
     const amt = Math.abs(Number(t.amount));

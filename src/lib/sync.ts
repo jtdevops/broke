@@ -297,7 +297,8 @@ async function syncRecurring(
       account_id: accountId.get(s.account_id) ?? null,
       merchant_name: s.merchant_name || s.description,
       frequency: s.frequency,
-      average_amount: Math.abs(s.average_amount.amount ?? 0),
+      // The latest payment is the recurring amount to use, not a historical average.
+      average_amount: Math.abs(s.last_amount.amount ?? s.average_amount.amount ?? 0),
       last_amount: Math.abs(s.last_amount.amount ?? 0),
       last_date: s.last_date,
       next_date: s.predicted_next_date ?? null,

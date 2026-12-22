@@ -9,6 +9,7 @@ import { SavingsTransfers } from "@/components/SavingsTransfers";
 import { KeepStream } from "@/components/KeepStream";
 import { PaysCard } from "@/components/PaysCard";
 import { SkipNext } from "@/components/SkipNext";
+import { MarkPaid } from "@/components/MarkPaid";
 import { CardStatementButton } from "@/components/CardStatementButton";
 import { RecurringEdit } from "@/components/RecurringEdit";
 import { RecurringAmountButton } from "@/components/RecurringAmountButton";
@@ -35,6 +36,8 @@ type Stream = {
   ends_on: string | null;
   skip_from: string | null;
   skip_to: string | null;
+  paid_cycle: string | null;
+  paid_on: string | null;
   is_income: boolean;
   active: boolean;
   status: string | null;
@@ -58,7 +61,7 @@ export default async function Recurring({ searchParams }: { searchParams: Promis
   // Own streams and charges only; a partner's shared recurring charges are not yours to pay or cancel.
   const { data, error } = await supabase
     .from("recurring")
-    .select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, active, status, pays_account_id, account_id, next_amount, next_amount_date, category:categories(id, key, label, color, icon)")
+    .select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, paid_cycle, paid_on, is_income, active, status, pays_account_id, account_id, next_amount, next_amount_date, category:categories(id, key, label, color, icon)")
     .eq("user_id", uid)
     // Stopped streams stay in the list so they can be kept again; the Upcoming tab filters them out.
     .order("next_date", { ascending: true, nullsFirst: false });
@@ -216,6 +219,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                   {FREQ_LABEL[s.frequency] ?? s.frequency}
                   {s.next_date ? ` · next ${dayLabel(s.next_date)}` : s.last_date ? ` · last ${dayLabel(s.last_date)}` : ""}
                   {s.ends_on ? ` · ends ${dayLabel(s.ends_on)}` : ""}
+                  {s.paid_cycle && s.next_date && s.next_date <= s.paid_cycle ? ` · paid ${dayLabel(s.paid_on ?? s.paid_cycle)}` : ""}
                   {s.skip_from && s.skip_to ? ` · skipped to ${dayLabel(s.next_date && s.next_date <= s.skip_to ? firstAfterSkip(s.next_date, s.frequency, s.skip_to) : s.skip_to)}` : ""}
                   {amounts.get(s.id)?.nextAmount != null ? ` · ${amounts.get(s.id)!.nextAmountDate === s.next_date ? "next amount" : `${dayLabel(amounts.get(s.id)!.nextAmountDate!)} amount`} ${money(amounts.get(s.id)!.nextAmount!)}` : ""}
                 </div>
@@ -246,6 +250,7 @@ function Section({ title, rows, empty, ctx: { logos, txns, state, advice, money:
                 )}
                 {!s.is_income && <CancelActions stream={s} kind={negotiable(s.merchant_name, categoryOf(s, txns))} state={state} />}
                 <RecurringEdit id={s.id} categoryId={s.category?.id ?? null} cats={cats} isIncome={s.is_income} />
+                {!s.is_income && s.next_date && <MarkPaid id={s.id} nextDate={s.next_date} paidCycle={s.paid_cycle} today={today} />}
                 {!s.is_income && s.next_date && <SkipNext id={s.id} nextDate={s.next_date} skipFrom={s.skip_from} skipTo={s.skip_to} />}
                 {!bills.has(s.id) && <RecurringAmountButton recurringId={s.id} />}
                 <RecurringToggle id={s.id} active={s.active} />

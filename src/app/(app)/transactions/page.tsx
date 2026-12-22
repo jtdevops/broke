@@ -65,12 +65,14 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
   // bank's own. A synced account keeps the balance the bank reports.
   const ownImport = (accounts ?? []).filter((a) => !a.owner_label).map((a) => ({ id: a.id, label: `${accountName(a)}${a.mask ? ` ··${a.mask}` : ""}`, synced: !a.manual }));
   const filterArg: TxnFilters = Object.fromEntries(Object.entries(filters).filter(([, v]) => v)) as TxnFilters;
+  // When Activity is filtered to one account, an import from here defaults to that account (still changeable).
+  const importAccount = account && ownImport.some((a) => a.id === account) ? account : undefined;
 
   if (!count && !q && !category && !account && !range && !from && !to && !tag)
     return (
       <EmptyBank title="No transactions yet" body="Link a bank and every purchase shows up here, cleaned up and categorised.">
         <AddTransaction accounts={own} cats={cats} allTags={tags} />
-        <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} />
+        <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} initialAccount={importAccount} />
       </EmptyBank>
     );
 
@@ -89,7 +91,7 @@ export default async function Transactions({ searchParams }: { searchParams: Pro
         out={out} inn={inn} shared={shared}
         controls={<>
           <AddTransaction accounts={own} cats={cats} allTags={tags} />
-          <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} />
+          <ImportStatement link accounts={ownImport} locale={country.locale} currency={country.currency} initialAccount={importAccount} />
           <Link href="/transactions/rules" className="text-ink underline underline-offset-2 hover:opacity-70">Rules</Link>
         </>}
       />

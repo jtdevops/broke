@@ -154,16 +154,16 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
   return (
     <tr
       onClick={(e) => narrow() && !(e.target as HTMLElement).closest("input,button,select,a") && setSheet(true)}
-      className={`row-hover border-b border-line last:border-0 ${ignored ? "text-muted" : ""}`}
+      className={`row-hover border-b border-line last:border-0 flex flex-wrap items-center gap-x-1 @md:table-row ${ignored ? "text-muted" : ""}`}
     >
-      <td className="pl-4 @2xl:pl-6 pr-2 py-3 tabular whitespace-nowrap">{dateLabel(t.date, { month: "numeric", day: "numeric" })}</td>
-      <td className="px-2 py-3">
-        <div className="flex items-center gap-3">
+      <td className="block w-12 shrink-0 pl-4 pr-2 py-2 tabular whitespace-nowrap @md:table-cell @md:w-auto @md:py-3 @2xl:pl-6">{dateLabel(t.date, { month: "numeric", day: "numeric" })}</td>
+      <td className="block flex-1 min-w-[8rem] px-2 py-2 @md:table-cell @md:py-3">
+        <div className="flex items-start gap-3">
           <Merchant name={name} logo={t.logo_url} color={cat?.color} icon={cat?.icon} />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             {/* The cell has the room; a 112px cap made every merchant look cut off on a phone. */}
-            <div className="flex items-center gap-2">
-              <div className="truncate max-w-[44vw] @md:max-w-48 @2xl:max-w-72">{name}</div>
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 break-words @md:truncate @md:max-w-48 @2xl:max-w-72">{name}</div>
               {t.account && (
                 // A full page load, like the Filters bar: a client-side query-only nav leaves the list on the old filter.
                 <a
@@ -238,7 +238,7 @@ export function TxnRow({ t, cats, allTags = [], recs = [], to, balance, period }
           {canDelete && <button title={`Delete · ${mine ? "Added by you" : `Added by ${t.account?.owner_label}`}`} aria-label={`Delete ${name}`} onClick={remove} className="p-2.5 rounded-lg hover:bg-[var(--hover)] hover:text-bad"><Trash2 size={17} /></button>}
         </div>}
       </td>
-      <td className={`pl-2 ${balance == null && period == null ? "pr-4 @2xl:pr-6" : "pr-2"} py-3 text-right tabular font-medium whitespace-nowrap ${t.amount < 0 ? "text-good" : ""} ${ignored ? "line-through text-muted" : ""}`}>
+      <td className={`block shrink-0 pl-2 ${balance == null && period == null ? "pr-4 @2xl:pr-6" : "pr-2"} py-2 text-right tabular font-medium whitespace-nowrap @md:table-cell @md:py-3 ${t.amount < 0 ? "text-good" : ""} ${ignored ? "line-through text-muted" : ""}`}>
         {signed(t.amount, t.currency)}
         {sheet && renderSheet()}
       </td>

@@ -92,13 +92,23 @@ export default async function Cycle() {
     } else {
       // A charge on a card is not a bank outflow. The card bill carries it, and that one leaves the bank.
       if (s.account_type === "credit") continue;
-      // The first payment is the statement amount when broke worked one out; later ones fall back to the average.
-      // First: the closed statement, which is final. Then the open cycle at the pace so far; too early for a pace,
-      // the last statement is a far better guess than a trailing average the card has outgrown.
+      // First: the closed statement, which is final. Then the charges already on the open statement (what is
+      // currently owed beyond the next payment); later ones use the usual payment amount.
       // A skipped stretch keeps its place in the week, greyed, and moves no money.
-      dates.forEach((date, i) =>
-        events.push({ name: s.merchant_name, date, amount: s.next_amount != null && date === s.next_amount_date ? Number(s.next_amount) : i === 0 ? streamAmount(s) : s.projected ?? s.bill ?? Number(s.average_amount), kind: paused(s, date) ? "skipped" : "bill", account_id: s.account_id ?? null, posted: date === today && !!s.posted_today ? true : undefined, ref_date: s.ref_date ?? s.last_date ?? null }),
-      );
+      const firstIdx = dates.findIndex((d) => d >= today);
+      const fi = firstIdx < 0 ? 0 : firstIdx;
+      dates.forEach((date, i) => {
+        const postedToday = date === today && ((s.ref_date ?? s.last_date ?? null) === date || !!s.posted_today);
+        const base = s.next_amount != null && date === s.next_amount_date ? Number(s.next_amount)
+          : i === fi ? streamAmount(s)
+          : i === fi + 1 ? (s.open_estimate ?? s.open_so_far ?? s.bill ?? Number(s.average_amount))
+          : Number(s.average_amount);
+        events.push({
+          name: s.merchant_name, date,
+          amount: postedToday ? Number(s.average_amount) : base,
+          kind: paused(s, date) ? "skipped" : (s.paid_cycle && s.next_date && s.next_date <= s.paid_cycle && date === s.paid_cycle) ? "paid" : "bill", paid_posted: s.paid_cycle && s.next_date && s.next_date <= s.paid_cycle && date === s.paid_cycle ? !!s.paid_posted : undefined, account_id: s.account_id ?? null, posted: date === today && !!s.posted_today ? true : undefined, ref_date: s.ref_date ?? s.last_date ?? null,
+        });
+      });
     }
   }
 
@@ -179,7 +189,7 @@ export default async function Cycle() {
 
   // Opening bank balance at the start of the first pay period, backed out from today's posted balance by
   // the posted items on the forecast account. Pay to pay then runs that balance forward through every item.
-  const paySigned = (e: Ev) => (e.kind === "pay" ? e.amount : e.kind === "skipped" ? 0 : -e.amount);
+  const paySigned = (e: Ev) => (e.kind === "pay" ? e.amount : e.kind === "skipped" || (e.kind === "paid" && e.paid_posted) ? 0 : -e.amount);
   const payFrom = periods[0]?.pay ?? today;
   const payOpening = fAcct
     ? fBal - allEvents.filter((e) => e.date >= payFrom && e.date < today && e.posted && (!e.account_id || e.account_id === fAcct.id)).reduce((s, e) => s + paySigned(e), 0)

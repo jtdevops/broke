@@ -151,11 +151,11 @@ export function ConnectionActions({ itemId, broken, name }: { itemId: string; br
     router.refresh();
   }
   return (
-    <span className="flex flex-col items-end gap-1">
-      <span className="flex items-center gap-2">
+    <span className="flex flex-col items-end gap-1 max-w-full">
+      <span className="flex flex-wrap items-center justify-end gap-2">
         {confirm ? (
           <>
-            <span className="text-xs text-muted">Disconnect {name}? Its accounts and transactions stay, as accounts you added by hand, until you delete them.</span>
+            <span className="w-full text-right text-xs text-muted @2xl:w-auto @2xl:text-left">Disconnect {name}? Its accounts and transactions stay, as accounts you added by hand, until you delete them.</span>
             <button className="btn" onClick={disconnect} disabled={removing}>{removing ? "Disconnecting..." : "Disconnect"}</button>
             <button className="btn" onClick={() => setConfirm(false)} disabled={removing}>Cancel</button>
           </>

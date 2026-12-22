@@ -9,6 +9,28 @@ export type Rule = {
 export const RULE_COLS = "id, match, amount_min, amount_max, account_id, day_from, day_to, direction, category_id, rename, ignore, add_tags";
 type T = { name: string; merchant_name?: string | null; amount: number; account_id?: string | null; date?: string | null };
 type Find = Pick<Rule, "match" | "amount_min" | "amount_max" | "account_id" | "day_from" | "day_to" | "direction">;
+
+/** True when the match box looks like a /regex/flags pattern (even if the regex itself is invalid). */
+export const isRegexMatch = (match: string | null | undefined) => {
+  const m = (match ?? "").trim();
+  return m.startsWith("/") && m.lastIndexOf("/") > 0;
+};
+/** Compile a /pattern/flags match. Case-insensitive unless the user asks otherwise; null if not a valid regex. */
+export function regexOf(match: string | null | undefined): RegExp | null {
+  if (!isRegexMatch(match)) return null;
+  const m = (match ?? "").trim();
+  const end = m.lastIndexOf("/");
+  const body = m.slice(1, end);
+  const rawFlags = m.slice(end + 1);
+  if (!body || !/^[a-z]*$/i.test(rawFlags)) return null;
+  const flags = rawFlags.toLowerCase().replace(/[^ims]/g, "");
+  try {
+    return new RegExp(body, flags.includes("i") ? flags : `${flags}i`);
+  } catch {
+    return null;
+  }
+}
+export const invalidRegex = (match: string | null | undefined) => isRegexMatch(match) && !regexOf(match);
 export type RulePatch = { category_id?: string; custom_name?: string; ignored?: boolean; tags?: string[] };
 
 /** Tags are trimmed, lowercase-insensitive unique, in first-seen order. */
@@ -37,10 +59,18 @@ export function inDays(day: number, from?: number | null, to?: number | null) {
  * Day: the day of the month of t.date. */
 export function matches(r: Find, t: T) {
   if (!findsSomething(r)) return false;
-  const m = (r.match ?? "").trim().toLowerCase();
+  const raw = (r.match ?? "").trim();
+  const hay = `${t.merchant_name ?? ""} ${t.name}`;
+  let nameOk = true;
+  if (raw) {
+    const re = regexOf(raw);
+    if (re) nameOk = re.test(hay);
+    else if (isRegexMatch(raw)) nameOk = false; // invalid regex matches nothing rather than everything
+    else nameOk = hay.toLowerCase().includes(raw.toLowerCase());
+  }
   const a = Math.abs(Number(t.amount));
   const days = r.day_from != null || r.day_to != null;
-  return (!m || `${t.merchant_name ?? ""} ${t.name}`.toLowerCase().includes(m))
+  return nameOk
     && (r.amount_min == null || a >= Number(r.amount_min))
     && (r.amount_max == null || a <= Number(r.amount_max))
     && (!r.direction || (r.direction === "in" ? Number(t.amount) < 0 : Number(t.amount) > 0))
@@ -68,7 +98,7 @@ const nth = (d: number) => `${d}${d % 10 === 1 && d !== 11 ? "st" : d % 10 === 2
 export function conditions(r: Find, money: (n: number) => string = usd, account?: string) {
   const $ = (n: number) => money(Number(n));
   const out: { label: string; value: string }[] = [];
-  if (r.match?.trim()) out.push({ label: "Name contains", value: r.match.trim() });
+  if (r.match?.trim()) out.push(isRegexMatch(r.match) ? { label: "Name matches", value: r.match.trim() } : { label: "Name contains", value: r.match.trim() });
   if (r.amount_min != null && r.amount_max != null)
     out.push(r.amount_min === r.amount_max ? { label: "Amount is", value: $(r.amount_min) } : { label: "Amount from", value: `${$(r.amount_min)} to ${$(r.amount_max)}` });
   else if (r.amount_min != null) out.push({ label: "Amount is at least", value: $(r.amount_min) });
@@ -82,7 +112,7 @@ export function conditions(r: Find, money: (n: number) => string = usd, account?
 
 /** One line: 'Name contains "uber", amount from $10 to $40'. */
 export const describeMatch = (r: Find, money?: (n: number) => string, account?: string) =>
-  conditions(r, money, account).map((c, i) => `${i ? c.label[0].toLowerCase() + c.label.slice(1) : c.label} ${c.label === "Name contains" ? `"${c.value}"` : c.value}`).join(", ");
+  conditions(r, money, account).map((c, i) => `${i ? c.label[0].toLowerCase() + c.label.slice(1) : c.label} ${c.label === "Name contains" || c.label === "Name matches" ? `"${c.value}"` : c.value}`).join(", ");
 
 export type ProposedRule = { match: string; direction: "in" | "out" | null; category_id: string; category: string };
 /** Rules the AI proposed (```rules block), checked against the user's categories. Needs a name of 2+ letters to find by, so a

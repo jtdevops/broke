@@ -4,7 +4,8 @@ import { cache } from "react";
 import { getUser, moneyByMonth, sumOf, typicalMonthly, today as userToday } from "@/lib/data";
 import { todayIn, ymd } from "@/lib/format";
 import { isContribution } from "@/lib/invest";
-import { activeReserve, addDays, idleCash, matchCheck, safeToSpend, type Acct, type Reserve, type Stream } from "@/lib/insights";
+import { activeReserve, addDays, ended, idleCash, matchCheck, paused, safeToSpend, streamAmount, type Acct, type Reserve, type Stream } from "@/lib/insights";
+import { nextOccurrence } from "@/lib/cycle";
 import { cardBillAmounts, cardOpenAmounts } from "@/lib/card-bills";
 import { loadRecurringAmounts } from "@/lib/recurring-amount-server";
 import { isStaleRecurring } from "@/lib/recurring-amount";
@@ -20,7 +21,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   const [{ data: accts }, { data: streams }, rows, { data: first }, typical, bills, opens] = await Promise.all([
     supabase.from("accounts").select(ACCT_COLS).eq("user_id", uid),
     // Two foreign keys point at accounts now, so each join names its constraint.
-    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, is_income, status, account_id, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type), next_amount, next_amount_date").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
+    supabase.from("recurring").select("id, merchant_name, frequency, average_amount:home_average, last_amount, last_date, next_date, ends_on, skip_from, skip_to, paid_cycle, paid_on, is_income, status, account_id, pays_account_id, account:accounts!recurring_account_id_fkey(type), pays:accounts!recurring_pays_account_id_fkey(type), next_amount, next_amount_date").eq("active", true).eq("user_id", uid).neq("status", "TOMBSTONED"),
     moneyByMonth(supabase, start),
     supabase.from("transactions").select("date").eq("user_id", uid).gte("date", start).order("date").limit(1),
     typicalMonthly(supabase, uid, today),
@@ -51,7 +52,7 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
   // Recurring amounts follow the latest payment (minus anything the user ignored), falling back to the average.
   const amts = await loadRecurringAmounts(supabase, uid, s.map((x) => ({
     id: x.id!, merchant_name: x.merchant_name, frequency: x.frequency, account_id: x.account_id,
-    next_date: x.next_date, is_income: x.is_income, average_amount: Number(x.average_amount), last_amount: x.last_amount == null ? null : Number(x.last_amount),
+    next_date: x.next_date, paid_cycle: x.paid_cycle ?? null, paid_on: x.paid_on ?? null, is_income: x.is_income, average_amount: Number(x.average_amount), last_amount: x.last_amount == null ? null : Number(x.last_amount),
     next_amount: x.next_amount == null ? null : Number(x.next_amount), next_amount_date: x.next_amount_date ?? null,
   })), today);
   for (const x of s) {
@@ -68,8 +69,36 @@ export async function cashInsights(supabase: SupabaseClient, profile?: { match?:
       x.ref_id = d.refId ?? null;
       // A due-today occurrence already matching a posted transaction today is inside today's balance.
       x.posted_today = d.todayPosted;
+      // A cycle marked paid early counts as cash out until its payment actually appears in the account.
+      x.paid_posted = d.paidPosted;
     }
   }
+  // Upcoming card bill estimate: what is already on the open statement plus recurring credit-card charges
+  // (subscriptions, phone lines, etc.) expected to land before that statement closes.
+  for (const x of s) {
+    const open = opens.get(x.id ?? "");
+    if (!open || x.pays_type !== "credit" || !x.pays_account_id) continue;
+    let upcoming = 0;
+    for (const y of s) {
+      if (y.account_id !== x.pays_account_id || y.is_income || y.account_type !== "credit") continue;
+      if (!y.next_date || !y.frequency) continue;
+      let d: string | null = y.next_date;
+      for (let i = 0; d && i < 16 && d <= open.closes; i++) {
+        if (d >= today && !ended(y, d) && !paused(y, d) && !(d === today && y.posted_today)) {
+          const amt = y.next_amount != null && d === y.next_amount_date ? Number(y.next_amount) : streamAmount(y);
+          if (amt > 0) upcoming += amt;
+        }
+        d = nextOccurrence(d, y.frequency);
+      }
+    }
+    x.open_upcoming = Math.round(upcoming * 100) / 100;
+    x.open_estimate = Math.round((open.so_far + upcoming) * 100) / 100;
+    // Credit-card bill exceptions to "use the latest payment": the card payment forecast comes from the
+    // card's own statement/open transactions plus its recurring card charges, not the last bank payment.
+    // When the next payment's statement is still open, its estimate IS that payment.
+    if (open.for_next && x.open_estimate != null) x.bill = x.open_estimate;
+  }
+
   const liveStreams = s.filter((x) => {
     if (x.status === "MANUAL" || x.status === "KEPT") return true;
     const last = amts.get(x.id ?? "")?.sourceDate ?? x.last_date;

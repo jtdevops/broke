@@ -126,7 +126,7 @@ export async function cardBillAmounts(supabase: SupabaseClient, userId: string, 
   return out;
 }
 
-export type Open = { so_far: number; projected: number | null; closes: string };
+export type Open = { so_far: number; projected: number | null; closes: string; for_next?: boolean };
 
 // The statement still open after the one the next payment settles: what the card owes so far this cycle, and where
 // that lands on the cut-off day at the pace so far. This is the payment after next, before any statement closes.
@@ -176,11 +176,20 @@ export async function cardOpenAmounts(supabase: SupabaseClient, userId: string, 
     const rows = byCard.get(c.id) ?? [];
     const bill = cardBill(rows, { nextDate: s.next_date!, cutoffDay: c.bill_cutoff_day, today });
     if (!bill) continue;
+    if (!bill.closed) {
+      // The next payment settles a statement that is still open right now: estimate that open period itself
+      // (its charges so far + earlier carried adjustments), not the cycle after it.
+      const periodRows = carriedRows(rows, statements.get(c.id), bill.start, bill.end);
+      const open = openBill(periodRows, { after: addDays(bill.start, -1), cutoffDay: c.bill_cutoff_day, today });
+      if (!open) continue;
+      out.set(s.id, { so_far: open.so_far * rate, projected: open.projected == null ? null : open.projected * rate, closes: open.end, for_next: true });
+      continue;
+    }
     const openStart = addDays(bill.end, 1);
     const carried = carriedRows(rows, statements.get(c.id), openStart, "9999-12-31");
     const open = openBill(carried, { after: bill.end, cutoffDay: c.bill_cutoff_day, today });
     if (!open) continue;
-    out.set(s.id, { so_far: open.so_far * rate, projected: open.projected == null ? null : open.projected * rate, closes: open.end });
+    out.set(s.id, { so_far: open.so_far * rate, projected: open.projected == null ? null : open.projected * rate, closes: open.end, for_next: false });
   }
   return out;
 }

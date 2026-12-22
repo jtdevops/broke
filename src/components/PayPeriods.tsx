@@ -22,7 +22,7 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
     if (today && e.date < today && !e.posted) return 0;
     // Today's posted items are already inside the balance this period starts from, so don't add them a second time.
     if (today && e.date === today && e.posted) return 0;
-    return e.kind === "pay" ? e.amount : e.kind === "skipped" ? 0 : -e.amount;
+    return e.kind === "pay" ? e.amount : e.kind === "skipped" || (e.kind === "paid" && e.paid_posted) ? 0 : -e.amount;
   };
   let running = openingBalance;
   const runs = periods.map((p) => {
@@ -58,9 +58,9 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
               type="button"
               aria-expanded={isOpen}
               onClick={() => setOpen((o) => ({ ...o, [p.pay]: !o[p.pay] }))}
-              className="row-hover w-full flex items-center gap-3 px-6 py-3 text-left text-sm"
+              className="row-hover w-full flex flex-wrap items-center gap-x-3 gap-y-1 px-4 @2xl:px-6 py-3 text-left text-sm"
             >
-              <span className="flex items-center gap-2 flex-1 min-w-0">
+              <span className="flex items-center gap-2 flex-1 min-w-[10rem] @2xl:min-w-0">
                 {isOpen ? <ChevronDown size={15} className="text-muted shrink-0" /> : <ChevronRight size={15} className="text-muted shrink-0" />}
                 <span className="truncate">{fmtDay(p.pay)} to {fmtDay(p.next)}</span>
                 {isCurrent && <span className="text-[11px] text-muted border border-line rounded-full px-2 shrink-0">this period</span>}
@@ -76,7 +76,7 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
               </span>
             </button>
             {isOpen && (
-              <div className="px-6 pb-3 pl-9 text-sm">
+              <div className="px-4 @2xl:px-6 pb-3 pl-7 @2xl:pl-9 text-sm">
                 {showRunning && (
                   <div className="flex justify-between border-t border-line py-1 text-xs text-muted">
                     <span>Opening balance</span>
@@ -86,7 +86,7 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
                 {p.items.length ? (
                   <>
                     {showRunning && (
-                      <div className="flex items-center gap-3 pt-1 pb-0.5 text-[11px] text-muted">
+                      <div className="hidden @2xl:flex items-center gap-3 pt-1 pb-0.5 text-[11px] text-muted">
                         <span className="w-24 shrink-0">Date</span>
                         <span className="flex-1">Transaction</span>
                         <span className="w-24 shrink-0 text-right">Amount</span>
@@ -100,31 +100,35 @@ export function PayPeriods({ periods, today, showRunning = true, openingBalance 
                   const bal = run.after[k] ?? run.ending;
                   const inner = (
                     <>
-                      <span className="w-24 shrink-0 text-xs tabular text-muted">{fmtDay(e.date)}</span>
-                      <span className={`flex-1 min-w-0 truncate ${past && !e.posted ? "text-muted" : ""}`}>
+                      <span className="w-12 shrink-0 text-xs tabular text-muted @2xl:w-24">
+                        <span className="@2xl:hidden">{fmtDay(e.date).replace(/^[^,]+, /, "")}</span>
+                        <span className="hidden @2xl:inline">{fmtDay(e.date)}</span>
+                      </span>
+                      <span className={`flex-1 min-w-[7rem] break-words @2xl:truncate ${past && !e.posted ? "text-muted" : ""}`}>
                         {e.name}
                         {past && !e.posted && <span className="text-xs"> · earlier</span>}
                         {beforePeriod ? <span className="text-xs"> · in opening balance</span> : e.posted && <span className="text-xs text-good"> · posted</span>}
                         {e.kind === "skipped" && <span className="text-xs"> · skipped</span>}
+                        {e.kind === "paid" && <span className="text-xs"> · paid</span>}
                         {e.kind === "savings" && <span className="text-xs text-muted"> · set aside</span>}
                       </span>
-                      <span className={`tabular ${showRunning ? "w-24 shrink-0 text-right" : ""} ${e.kind === "pay" ? "text-good" : ""} ${past && !e.posted ? "text-muted" : ""}`}>
+                      <span className={`shrink-0 text-right tabular ${showRunning ? "@2xl:w-24" : ""} ${e.kind === "pay" ? "text-good" : ""} ${past && !e.posted ? "text-muted" : ""}`}>
                         {e.kind === "pay" ? "+" : "−"}{money(e.amount)}
                       </span>
                       {showRunning && (
-                        <span className={`w-24 shrink-0 text-right tabular text-xs ${bal < 0 ? "text-bad font-medium" : "text-muted"}`} title="Balance after this transaction">
-                          {money(bal)}
+                        <span className={`w-full pl-[3.25rem] text-right tabular text-xs @2xl:w-24 @2xl:pl-0 ${bal < 0 ? "text-bad font-medium" : "text-muted"}`} title="Balance after this transaction">
+                          <span className="@2xl:hidden">Balance </span>{money(bal)}
                         </span>
                       )}
                     </>
                   );
                   return href ? (
                     <Link key={`${e.date}-${e.name}-${k}`} href={href} title={e.posted ? "Open this transaction in Activity" : "Open the latest transaction for this row in Activity"}
-                      className="row-hover flex items-center gap-3 border-t border-line py-1.5 hover:underline">
+                      className="row-hover flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line py-1.5 hover:underline">
                       {inner}
                     </Link>
                   ) : (
-                    <div key={`${e.date}-${e.name}-${k}`} className={`flex items-center gap-3 border-t border-line py-1.5 ${e.kind === "skipped" ? "text-muted" : ""}`}>
+                    <div key={`${e.date}-${e.name}-${k}`} className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-line py-1.5 ${e.kind === "skipped" || e.kind === "paid" ? "text-muted" : ""}`}>
                       {inner}
                     </div>
                   );

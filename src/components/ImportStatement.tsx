@@ -25,13 +25,13 @@ const ORDERS: { value: DateOrder; label: string }[] = [
 // "Import a bank statement": CSV, OFX or QIF from any bank. Rows are manual. A row is skipped when the account already has as many rows with its date and amount
 // (count rule in lib/dedupe.ts), so re-importing a file, or a file of another type, adds nothing extra. Goes into a manual account or a new one.
 // trigger: draw your own opener (the Add accounts card) instead of the button.
-export function ImportStatement({ accounts, locale, currency, link = false, trigger }: { accounts: Acct[]; locale: string; currency: string; link?: boolean; trigger?: (open: () => void) => React.ReactNode }) {
+export function ImportStatement({ accounts, locale, currency, link = false, trigger, initialAccount }: { accounts: Acct[]; locale: string; currency: string; link?: boolean; trigger?: (open: () => void) => React.ReactNode; initialAccount?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState("");
   const [parsed, setParsed] = useState<Parsed | null>(null);
   const [m, setM] = useState<Mapping | null>(null);
-  const [account, setAccount] = useState(accounts[0]?.id ?? NEW);
+  const [account, setAccount] = useState(initialAccount ?? accounts[0]?.id ?? NEW);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -184,7 +184,7 @@ export function ImportStatement({ accounts, locale, currency, link = false, trig
 
   return (
     <>
-      {trigger ? trigger(() => setOpen(true)) : <button onClick={() => setOpen(true)} className={link ? "inline-flex items-center gap-1 text-ink underline underline-offset-2 hover:opacity-70" : "btn inline-flex items-center gap-1.5"}>
+      {trigger ? trigger(() => { if (initialAccount) setAccount(initialAccount); setOpen(true); }) : <button onClick={() => setOpen(true)} className={link ? "inline-flex items-center gap-1 text-ink underline underline-offset-2 hover:opacity-70" : "btn inline-flex items-center gap-1.5"}>
         <Upload size={14} /> Import a bank statement
       </button>}
       {open && (
